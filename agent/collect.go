@@ -16,25 +16,24 @@ type Disk struct {
 	Model      string `json:"model"`
 	Serial     string `json:"serial"`
 	SizeBytes  uint64 `json:"size_bytes"`
-	Type       string `json:"type"`        // "SSD", "HDD", "NVMe"
+	Type       string `json:"type"`
 	Rotational bool   `json:"rotational"`
-	Transport  string `json:"transport"`   // "sata", "nvme", "usb", ""
+	Transport  string `json:"transport"`
 }
 
 type MemoryModule struct {
-	Slot       string `json:"slot"`
-	SizeBytes  uint64 `json:"size_bytes"`
-	Type       string `json:"type"`      // DDR3, DDR4, DDR5
-	SpeedMHz   int    `json:"speed_mhz"`
+	Slot         string `json:"slot"`
+	SizeBytes    uint64 `json:"size_bytes"`
+	Type         string `json:"type"`
+	SpeedMHz     int    `json:"speed_mhz"`
 	Manufacturer string `json:"manufacturer,omitempty"`
-	Serial     string `json:"serial,omitempty"`
+	Serial       string `json:"serial,omitempty"`
 }
 
 type Inventory struct {
 	SchemaVersion string    `json:"schema_version"`
 	CollectedAt   time.Time `json:"collected_at"`
 
-	// Identificação
 	Hostname     string `json:"hostname"`
 	Manufacturer string `json:"manufacturer"`
 	Model        string `json:"model"`
@@ -42,38 +41,61 @@ type Inventory struct {
 	BoardSerial  string `json:"board_serial"`
 	BoardName    string `json:"board_name"`
 
-	// Chassi
-	ChassisType  string `json:"chassis_type"`
-	ChassisCode  int    `json:"chassis_code"`
+	ChassisType string `json:"chassis_type"`
+	ChassisCode int    `json:"chassis_code"`
 
-	// BIOS
 	BIOSVendor   string `json:"bios_vendor"`
 	BIOSVersion  string `json:"bios_version"`
 	BIOSDate     string `json:"bios_date"`
-	FirmwareType string `json:"firmware_type"` // "UEFI" ou "Legacy"
+	FirmwareType string `json:"firmware_type"`
 
-	// CPU
 	CPU string `json:"cpu"`
 
-	// RAM
 	RAMBytes      uint64         `json:"ram_bytes"`
 	RAMModules    []MemoryModule `json:"ram_modules"`
 	RAMSlotsTotal int            `json:"ram_slots_total"`
 	RAMSlotsFree  int            `json:"ram_slots_free"`
 
-	// Discos
-	Disks []Disk `json:"disks"`
+	Disks []Disk   `json:"disks"`
+	MACs  []string `json:"macs"`
 
-	// Rede
-	MACs []string `json:"macs"`
-
-	// Input manual
 	IDMSCM       string `json:"id_mscm,omitempty"`
 	IDFornecedor string `json:"id_fornecedor,omitempty"`
 
-	// Estado
 	Network NetStatus `json:"network"`
 	Errors  []string  `json:"errors,omitempty"`
+}
+
+// flexInt aceita 123, "123" e null. util-linux muda o tipo entre versoes.
+type flexInt int64
+
+func (f *flexInt) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		*f = 0
+		return nil
+	}
+	*f = flexInt(v)
+	return nil
+}
+
+// flexBool aceita true/false, "1"/"0" e 1/0. lsblk -J mudou isso no 2.39.
+type flexBool bool
+
+func (f *flexBool) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	switch strings.ToLower(s) {
+	case "true", "1", "yes":
+		*f = true
+	default:
+		*f = false
+	}
+	return nil
 }
 
 func readFile(path string) string {
@@ -82,6 +104,46 @@ func readFile(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+var serialLixo = map[string]bool{
+	"to be filled by o.e.m.": true,
+	"to be filled":           true,
+	"default string":         true,
+	"system serial number":   true,
+	"chassis serial number":  true,
+	"base board serial number": true,
+	"not specified":          true,
+	"not applicable":         true,
+	"unknown":                true,
+	"none":                   true,
+	"n/a":                    true,
+	"na":                     true,
+	"0123456789":             true,
+	"1234567890":             true,
+	"123456789":              true,
+	"invalid":                true,
+	"empty":                  true,
+	"0":                      true,
+	"-":                      true,
+}
+
+func serialValido(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) < 3 {
+		return false
+	}
+	if serialLixo[strings.ToLower(s)] {
+		return false
+	}
+	// "Default string", "To Be Filled By O.E.M" e variantes
+	low := strings.ToLower(s)
+	for _, bad := range []string{"to be filled", "default string", "system serial", "not specified"} {
+		if strings.Contains(low, bad) {
+			return false
+		}
+	}
+	return true
 }
 
 func collectInventory() Inventory {
@@ -93,19 +155,37 @@ func collectInventory() Inventory {
 		RAMModules:    []MemoryModule{},
 	}
 
-	// --- Identificação ---
 	inv.Hostname, _ = os.Hostname()
 	inv.Manufacturer = readFile("/sys/class/dmi/id/sys_vendor")
 	inv.Model = readFile("/sys/class/dmi/id/product_name")
-	inv.Serial = readFile("/sys/class/dmi/id/product_serial")
-	inv.BoardSerial = readFile("/sys/class/dmi/id/board_serial")
 	inv.BoardName = readFile("/sys/class/dmi/id/board_name")
 
-	if inv.Serial == "" || strings.Contains(strings.ToLower(inv.Serial), "to be filled") {
-		inv.Errors = append(inv.Errors, "serial ausente ou invalido")
+	// Serial com fallback em cascata: e o campo que a MSCM usa como chave.
+	prodSerial := readFile("/sys/class/dmi/id/product_serial")
+	chassisSerial := readFile("/sys/class/dmi/id/chassis_serial")
+	boardSerial := readFile("/sys/class/dmi/id/board_serial")
+	productUUID := readFile("/sys/class/dmi/id/product_uuid")
+
+	inv.BoardSerial = boardSerial
+
+	switch {
+	case serialValido(prodSerial):
+		inv.Serial = prodSerial
+	case serialValido(chassisSerial):
+		inv.Serial = chassisSerial
+		inv.Errors = append(inv.Errors, "serial do produto invalido, usado chassis_serial")
+	case serialValido(boardSerial):
+		inv.Serial = boardSerial
+		inv.Errors = append(inv.Errors, "serial do produto invalido, usado board_serial")
+	default:
+		inv.Serial = ""
+		inv.Errors = append(inv.Errors, "serial ausente ou invalido (whitebox)")
 	}
 
-	// --- Chassi ---
+	if productUUID != "" {
+		inv.Errors = append(inv.Errors, "product_uuid="+productUUID)
+	}
+
 	chassisRaw := readFile("/sys/class/dmi/id/chassis_type")
 	if chassisRaw != "" {
 		if code, err := strconv.Atoi(chassisRaw); err == nil {
@@ -114,7 +194,6 @@ func collectInventory() Inventory {
 		}
 	}
 
-	// --- BIOS ---
 	inv.BIOSVendor = readFile("/sys/class/dmi/id/bios_vendor")
 	inv.BIOSVersion = readFile("/sys/class/dmi/id/bios_version")
 	inv.BIOSDate = readFile("/sys/class/dmi/id/bios_date")
@@ -125,7 +204,6 @@ func collectInventory() Inventory {
 		inv.FirmwareType = "Legacy"
 	}
 
-	// --- CPU ---
 	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.HasPrefix(line, "model name") {
@@ -138,7 +216,6 @@ func collectInventory() Inventory {
 		}
 	}
 
-	// --- RAM total ---
 	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.HasPrefix(line, "MemTotal:") {
@@ -153,25 +230,9 @@ func collectInventory() Inventory {
 		}
 	}
 
-	// --- RAM detalhada (dmidecode) ---
 	collectMemoryModules(&inv)
-
-	// --- Discos (lsblk) ---
 	collectDisks(&inv)
-
-	// --- MACs ---
-	if entries, err := os.ReadDir("/sys/class/net"); err == nil {
-		for _, e := range entries {
-			name := e.Name()
-			if name == "lo" {
-				continue
-			}
-			mac := readFile(filepath.Join("/sys/class/net", name, "address"))
-			if mac != "" && mac != "00:00:00:00:00:00" {
-				inv.MACs = append(inv.MACs, mac)
-			}
-		}
-	}
+	collectMACs(&inv)
 
 	return inv
 }
@@ -219,8 +280,8 @@ func chassisTypeName(code int) string {
 	}
 }
 
-// collectDisks usa lsblk -J (JSON nativo, sem parsing manual).
-// lsblk já resolve SATA, NVMe e USB sem dependencia extra.
+// collectDisks ignora o proprio pendrive de boot (LOGITECNO_BOOT_DISK, exportado
+// pelo /init) e descarta discos de tamanho zero.
 func collectDisks(inv *Inventory) {
 	out, err := exec.Command(
 		"lsblk", "-J", "-b", "-d",
@@ -233,13 +294,13 @@ func collectDisks(inv *Inventory) {
 
 	var parsed struct {
 		Blockdevices []struct {
-			Name   string      `json:"name"`
-			Model  string      `json:"model"`
-			Serial string      `json:"serial"`
-			Size   json.Number `json:"size"`
-			Rota   json.Number `json:"rota"`
-			Type   string      `json:"type"`
-			Tran   string      `json:"tran"`
+			Name   string   `json:"name"`
+			Model  string   `json:"model"`
+			Serial string   `json:"serial"`
+			Size   flexInt  `json:"size"`
+			Rota   flexBool `json:"rota"`
+			Type   string   `json:"type"`
+			Tran   string   `json:"tran"`
 		} `json:"blockdevices"`
 	}
 
@@ -248,16 +309,23 @@ func collectDisks(inv *Inventory) {
 		return
 	}
 
+	bootDisk := strings.TrimSpace(os.Getenv("LOGITECNO_BOOT_DISK"))
+
 	for _, d := range parsed.Blockdevices {
 		if d.Type != "disk" {
 			continue
 		}
+		if bootDisk != "" && d.Name == bootDisk {
+			continue
+		}
+		size := int64(d.Size)
+		if size <= 0 {
+			continue
+		}
 
-		size, _ := d.Size.Int64()
-		rota, _ := d.Rota.Int64()
-
+		rota := bool(d.Rota)
 		diskType := "HDD"
-		if rota == 0 {
+		if !rota {
 			diskType = "SSD"
 		}
 		if strings.HasPrefix(d.Name, "nvme") {
@@ -270,18 +338,22 @@ func collectDisks(inv *Inventory) {
 			Serial:     strings.TrimSpace(d.Serial),
 			SizeBytes:  uint64(size),
 			Type:       diskType,
-			Rotational: rota == 1,
+			Rotational: rota,
 			Transport:  strings.TrimSpace(d.Tran),
 		})
 	}
+
+	if len(inv.Disks) == 0 {
+		inv.Errors = append(inv.Errors, "nenhum disco interno detectado")
+	}
 }
 
-// collectMemoryModules usa dmidecode -t memory.
-// dmidecode precisa de root. Se falhar, o JSON sai sem os modulos.
+// collectMemoryModules usa dmidecode. Se a soma dos modulos for maior que o
+// MemTotal (que exclui memoria reservada), usa a soma.
 func collectMemoryModules(inv *Inventory) {
 	out, err := exec.Command("dmidecode", "-t", "memory").Output()
 	if err != nil {
-		inv.Errors = append(inv.Errors, "dmidecode indisponivel (precisa root)")
+		inv.Errors = append(inv.Errors, "dmidecode indisponivel: "+err.Error())
 		return
 	}
 
@@ -291,7 +363,7 @@ func collectMemoryModules(inv *Inventory) {
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
 
-		if strings.HasPrefix(line, "Memory Device") {
+		if strings.HasPrefix(line, "Memory Device") && !strings.Contains(line, "Array") {
 			if current != nil {
 				inv.RAMModules = append(inv.RAMModules, *current)
 			}
@@ -313,11 +385,11 @@ func collectMemoryModules(inv *Inventory) {
 
 		switch key {
 		case "Size":
-			if val != "No Module Installed" && val != "Unknown" {
+			if !strings.Contains(val, "No Module") && val != "Unknown" {
 				current.SizeBytes = parseSizeToBytes(val)
 			}
 		case "Type":
-			if val != "Unknown" && val != "" {
+			if val != "Unknown" && val != "" && val != "Other" {
 				current.Type = val
 			}
 		case "Speed":
@@ -348,16 +420,21 @@ func collectMemoryModules(inv *Inventory) {
 
 	inv.RAMSlotsTotal = slotsTotal
 	occupied := 0
+	var soma uint64
 	for _, m := range inv.RAMModules {
 		if m.SizeBytes > 0 {
 			occupied++
+			soma += m.SizeBytes
 		}
 	}
 	inv.RAMSlotsFree = slotsTotal - occupied
+
+	if soma > inv.RAMBytes {
+		inv.RAMBytes = soma
+	}
 }
 
 func parseSizeToBytes(s string) uint64 {
-	// Formatos: "8192 MB", "16 GB", "4096 kB"
 	fields := strings.Fields(s)
 	if len(fields) < 2 {
 		return 0
@@ -377,4 +454,25 @@ func parseSizeToBytes(s string) uint64 {
 		return val * 1024 * 1024 * 1024 * 1024
 	}
 	return 0
+}
+
+// collectMACs ignora interfaces virtuais (sem /device no sysfs).
+func collectMACs(inv *Inventory) {
+	entries, err := os.ReadDir("/sys/class/net")
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == "lo" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join("/sys/class/net", name, "device")); err != nil {
+			continue
+		}
+		mac := readFile(filepath.Join("/sys/class/net", name, "address"))
+		if mac != "" && mac != "00:00:00:00:00:00" {
+			inv.MACs = append(inv.MACs, mac)
+		}
+	}
 }

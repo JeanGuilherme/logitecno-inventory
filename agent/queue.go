@@ -2,61 +2,86 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 )
 
-// queuePath resolve onde a fila sera gravada.
-// Ordem de preferencia:
-//   1. LOGITECNO_QUEUE_PATH (variavel de ambiente)
-//   2. /mnt/dados/queue.jsonl (particao gravavel do pendrive)
-//   3. /tmp/logitecno/queue.jsonl (fallback volatil, ultimo recurso)
+// queuePath resolve onde a fila e gravada.
+//   1. LOGITECNO_QUEUE_PATH
+//   2. diretorio do proprio binario (pendrive montado)
+//   3. /tmp (volatil, ultimo recurso)
 func queuePath() string {
 	if v := os.Getenv("LOGITECNO_QUEUE_PATH"); v != "" {
 		return v
 	}
 
-	// Particao de dados do pendrive
-	dataDir := "/mnt/dados"
-	if st, err := os.Stat(dataDir); err == nil && st.IsDir() {
-		// Testa se e gravavel de verdade
-		testFile := filepath.Join(dataDir, ".write-test")
-		if err := os.WriteFile(testFile, []byte("ok"), 0644); err == nil {
-			os.Remove(testFile)
-			return filepath.Join(dataDir, "queue.jsonl")
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(filepath.Dir(exe)) // /mnt/agent/collect -> /mnt
+		coletas := filepath.Join(dir, "coletas")
+		if testWritable(coletas) {
+			return filepath.Join(coletas, "queue.jsonl")
 		}
 	}
 
-	// Fallback volatil — avisa que vai perder
-	return "/tmp/logitecno/queue.jsonl"
+	return "/tmp/queue.jsonl"
 }
 
-func queueAppend(inv Inventory) {
+func testWritable(dir string) bool {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return false
+	}
+	probe := filepath.Join(dir, ".probe")
+	if err := os.WriteFile(probe, []byte("ok"), 0644); err != nil {
+		return false
+	}
+	os.Remove(probe)
+	return true
+}
+
+func queueAppend(inv Inventory) error {
 	path := queuePath()
 
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		inv.Errors = append(inv.Errors, "queue mkdir: "+err.Error())
-		return
+		return fmt.Errorf("mkdir: %w", err)
 	}
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
-		inv.Errors = append(inv.Errors, "queue open: "+err.Error())
-		return
+		return fmt.Errorf("open: %w", err)
 	}
 	defer f.Close()
 
 	line, err := json.Marshal(inv)
 	if err != nil {
-		return
+		return fmt.Errorf("marshal: %w", err)
 	}
 	line = append(line, '\n')
 
 	if _, err := f.Write(line); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("fsync: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close: %w", err)
+	}
+
+	syncDir(filepath.Dir(path))
+	return nil
+}
+
+// syncDir garante que a entrada do diretorio tambem chegue no pendrive.
+// Sem isso, um pendrive removido logo apos a coleta pode perder o arquivo.
+func syncDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
 		return
 	}
-	f.Sync()
+	defer d.Close()
+	_ = d.Sync()
 }
 
 func queueCount() int {
@@ -64,69 +89,13 @@ func queueCount() int {
 	if err != nil {
 		return 0
 	}
-	count := 0
+	n := 0
 	for _, c := range b {
 		if c == '\n' {
-			count++
+			n++
 		}
 	}
-	return count
+	return n
 }
 
-func queueFlush() int {
-	path := queuePath()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return 0
-	}
-
-	lines := splitLines(b)
-	sent := 0
-	var remaining []byte
-
-	for _, line := range lines {
-		if len(line) == 0 {
-			continue
-		}
-		var inv Inventory
-		if err := json.Unmarshal(line, &inv); err != nil {
-			continue
-		}
-		if err := sendInventory(inv); err != nil {
-			remaining = append(remaining, line...)
-			remaining = append(remaining, '\n')
-		} else {
-			sent++
-		}
-	}
-
-	if len(remaining) == 0 {
-		os.Remove(path)
-	} else {
-		os.WriteFile(path, remaining, 0644)
-	}
-
-	return sent
-}
-
-func splitLines(b []byte) [][]byte {
-	var out [][]byte
-	start := 0
-	for i, c := range b {
-		if c == '\n' {
-			out = append(out, b[start:i])
-			start = i + 1
-		}
-	}
-	if start < len(b) {
-		out = append(out, b[start:])
-	}
-	return out
-}
-
-// queueIsPersistent informa se a fila esta em local que sobrevive ao reboot.
-func queueIsPersistent() bool {
-	return filepath.Dir(queuePath()) == "/mnt/dados"
-}
-
-var _ = time.Now
+var errSemFila = errors.New("fila vazia")

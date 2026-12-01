@@ -1,0 +1,81 @@
+#!/bin/busybox sh
+# /init — PID 1 do initramfs do LogiTecno Inventory.
+# Sem systemd, sem casper, sem squashfs. Roda o agente e desliga.
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/busybox --install -s /bin 2>/dev/null
+
+mount -t proc     proc     /proc   2>/dev/null
+mount -t sysfs    sysfs    /sys    2>/dev/null
+mount -t devtmpfs devtmpfs /dev    2>/dev/null || mount -t tmpfs tmpfs /dev
+
+KREL="$(cat /proc/sys/kernel/osrelease)"
+echo "LogiTecno Inventory — kernel $KREL"
+
+# Modulos: armazenamento USB, SATA, NVMe e FAT.
+for m in vfat fat nls_cp437 nls_iso8859-1 nls_utf8 \
+         usb-common usbcore xhci-hcd xhci-pci ehci-pci ohci-pci uhci-hcd \
+         usb-storage uas scsi_mod sd_mod \
+         libata ahci libahci nvme nvme-core; do
+  /sbin/modprobe -q "$m" 2>/dev/null
+done
+
+# Espera ate 25s pelos dispositivos de bloco.
+i=0
+while [ "$i" -lt 25 ]; do
+  set -- /dev/sd? /dev/nvme?n? /dev/vd?
+  [ -e "$1" ] && break
+  sleep 1
+  i=$((i + 1))
+done
+
+MNT=/mnt
+mkdir -p "$MNT"
+
+BOOTPART=""
+for d in /dev/sd?[0-9] /dev/sd?[0-9][0-9] /dev/nvme?n?p[0-9] /dev/vd?[0-9]; do
+  [ -b "$d" ] || continue
+  if mount -t vfat -o rw,utf8,umask=000 "$d" "$MNT" 2>/dev/null; then
+    if [ -x "$MNT/agent/collect" ]; then
+      BOOTPART="$d"
+      break
+    fi
+    umount "$MNT"
+  fi
+done
+
+if [ -z "$BOOTPART" ]; then
+  echo ""
+  echo "ERRO: particao LOGITECNO com /agent/collect nao encontrada."
+  echo "Verifique se o pendrive esta no formato correto (rode build-usb.sh)."
+  echo ""
+  echo "Desligando em 60s..."
+  sleep 60
+  poweroff -f
+fi
+
+# Nome do disco de boot: o agente ignora esse disco no inventario.
+BOOTDISK="$(basename "$BOOTPART" | sed 's/[0-9]*$//')"
+export LOGITECNO_BOOT_DISK="$BOOTDISK"
+export LOGITECNO_BOOT_PART="$BOOTPART"
+export LOGITECNO_QUEUE_PATH="$MNT/coletas/queue.jsonl"
+export LOGITECNO_CONFIG="$MNT/config.env"
+
+mkdir -p "$MNT/coletas"
+clear 2>/dev/null
+
+"$MNT/agent/collect"
+RC=$?
+
+sync
+umount "$MNT" 2>/dev/null
+sync
+
+echo ""
+echo "Coleta finalizada (exit $RC). Desligando."
+sleep 2
+sync
+poweroff -f
+
+# nunca chega aqui
+while true; do sleep 3600; done

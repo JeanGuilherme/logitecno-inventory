@@ -3,110 +3,97 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"syscall"
 	"time"
 )
 
 const schemaVersion = "1.0.0"
 
 func main() {
-	showSplash()
+	cfg := loadConfig()
 
-	// 1. Coleta
-	fmt.Printf("\n%s%s  COLETA DE HARDWARE%s\n", cWhite, cBold, cReset)
-	fmt.Printf("%s  ────────────────────────────────────────%s\n\n", cGray, cReset)
+	printBanner(cfg)
 
 	inv := collectInventory()
+	inv.IDMSCM = cfg.LoteID
+	inv.IDFornecedor = cfg.IDFornecedor
 
-	printStatus("Serial", inv.Serial != "", inv.Serial)
-	printStatus("Fabricante", inv.Manufacturer != "", inv.Manufacturer)
-	printStatus("Modelo", inv.Model != "", inv.Model)
-	printStatus("Chassi", inv.ChassisType != "", inv.ChassisType)
-	printStatus("CPU", inv.CPU != "", truncate(inv.CPU, 40))
-	printStatus("RAM", inv.RAMBytes > 0, formatBytes(inv.RAMBytes))
-	printStatus("Discos", len(inv.Disks) > 0, fmt.Sprintf("%d encontrado(s)", len(inv.Disks)))
+	printInventory(inv)
 
-	if inv.RAMSlotsTotal > 0 {
-		printInfo(fmt.Sprintf("Slots de RAM: %d total, %d livre(s)",
-			inv.RAMSlotsTotal, inv.RAMSlotsFree))
-	}
-
-	// 2. Input manual
-	collectManualInput(&inv)
-
-	// 3. Rede
-	fmt.Printf("\n%s%s  CONEXAO%s\n", cWhite, cBold, cReset)
-	fmt.Printf("%s  ────────────────────────────────────────%s\n\n", cGray, cReset)
-
-	inv.Network = checkNetwork()
-	printStatus("Rede", inv.Network.Online, networkDetail(inv.Network))
-
-	// 4. Envio
-	fmt.Printf("\n%s%s  ENVIO%s\n", cWhite, cBold, cReset)
-	fmt.Printf("%s  ────────────────────────────────────────%s\n\n", cGray, cReset)
-
-	sent := false
-
-	if inv.Network.Online {
-		fmt.Print("  Enviando... ")
-		if err := sendInventory(inv); err != nil {
-			fmt.Printf("%sFALHOU%s\n", cRed, cReset)
-			printWarn(err.Error())
-			inv.Errors = append(inv.Errors, "envio falhou: "+err.Error())
-			beepQueued()
-		} else {
-			fmt.Printf("%sENVIADO%s\n", cGreen, cReset)
-			sent = true
-			beepSuccess()
-		}
+	// 1. Persiste SEMPRE no pendrive. Nada se perde, com ou sem rede.
+	if err := queueAppend(inv); err != nil {
+		printErro("FALHA AO GRAVAR NO PENDRIVE: " + err.Error())
 	} else {
-		fmt.Printf("  %sSEM REDE%s\n", cYellow, cReset)
-		beepQueued()
+		printOk("Gravado em " + queuePath() + fmt.Sprintf(" (%d registro(s) no lote)", queueCount()))
 	}
 
-	// 5. QR Code (se nao enviou)
-	if !sent {
-		fmt.Printf("\n%s%s  QR CODE%s\n", cWhite, cBold, cReset)
-		fmt.Printf("%s  ────────────────────────────────────────%s\n\n", cGray, cReset)
-
-		if err := showQRCode(buildQRPayload(inv)); err != nil {
-			printWarn("QR Code nao gerado: " + err.Error())
+	// 2. Webhook e best-effort. Se falhar, o JSONL ja esta no pendrive.
+	sent := false
+	if cfg.ForceOffline {
+		printInfo("Modo offline forcado (OFFLINE=1)")
+	} else if cfg.WebhookURL == "" {
+		printInfo("Webhook nao configurado — apenas gravacao local")
+	} else {
+		inv.Network = checkNetwork(cfg.WebhookURL)
+		if inv.Network.Online {
+			if err := sendInventory(inv, cfg.WebhookURL); err != nil {
+				printWarn("Webhook falhou (dado ja salvo no pendrive): " + err.Error())
+			} else {
+				sent = true
+				printOk("Enviado ao webhook")
+			}
+		} else {
+			printInfo("Sem rede — apenas gravacao local")
 		}
-
-		fmt.Println()
-		printInfo("Escaneie para identificar a maquina")
-		printInfo("O JSON completo esta abaixo")
 	}
 
-	// 6. Resumo
-	printSummary(&inv, sent)
+	printFooter(inv, sent, cfg)
 
-	// 7. JSON completo
-	fmt.Printf("\n%s%s  JSON COMPLETO%s\n", cWhite, cBold, cReset)
-	fmt.Printf("%s  ────────────────────────────────────────%s\n", cGray, cReset)
-	fmt.Println()
-	out, _ := json.MarshalIndent(inv, "  ", "  ")
-	fmt.Println(string(out))
-	fmt.Println()
-
-	if !sent {
-		printWarn("Fotografe esta tela ou digite o JSON acima")
+	if isInteractive() {
+		maybeShowQR(inv)
+		fmt.Print("\n  Desligando em 8s...\n")
+		time.Sleep(8 * time.Second)
 	}
 
-	// 8. Desligar
-	fmt.Printf("\n%s  Desligando em 20 segundos... (Ctrl+C para cancelar)%s\n", cGray, cReset)
-	for i := 20; i > 0; i-- {
-		fmt.Printf("\r  %s%2d...%s ", cGray, i, cReset)
-		time.Sleep(time.Second)
-	}
-	fmt.Printf("\r%s  Desligando.%s\n", cGray, cReset)
+	powerOff()
 }
 
-func networkDetail(n NetStatus) string {
-	if n.Online {
-		return "online"
+func isInteractive() bool {
+	fi, err := os.Stdout.Stat()
+	if err != nil {
+		return false
 	}
-	if n.PingOK {
-		return "sem DNS/HTTP"
+	return (fi.Mode() & os.ModeCharDevice) != 0
+}
+
+// powerOff usa syscall direto. Nao existe systemd no initramfs.
+func powerOff() {
+	sync()
+	syscall.Sync()
+
+	if err := syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF); err != nil {
+		// fallback: busybox
+		for _, p := range []string{"/sbin/poweroff", "/bin/poweroff"} {
+			if _, statErr := os.Stat(p); statErr == nil {
+				exec.Command(p, "-f").Run()
+				return
+			}
+		}
+		// ultimo recurso
+		exec.Command("/bin/busybox", "poweroff", "-f").Run()
 	}
-	return "offline"
+}
+
+func sync() {
+	if f, err := os.OpenFile("/", os.O_RDONLY, 0); err == nil {
+		f.Sync()
+		f.Close()
+	}
+}
+
+func inventoryJSON(inv Inventory) string {
+	out, _ := json.MarshalIndent(inv, "  ", "  ")
+	return string(out)
 }

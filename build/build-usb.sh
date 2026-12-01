@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+#
+# LogiTecno Inventory — gera usb.img (disco cru, 1 particao FAT32, GRUB UEFI+BIOS)
+#
+# Nao e ISO. Nao e casper. Nao e squashfs.
+# Kernel + initramfs proprio (busybox) + agente Go estatico.
+#
+# Uso: sudo ./build-usb.sh
+# Saida: ../iso/logitecno-usb.img
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+WORK="$SCRIPT_DIR/work"
+OUTDIR="$PROJECT_ROOT/iso"
+IMG="$OUTDIR/logitecno-usb.img"
+
+IMG_SIZE="${IMG_SIZE:-2G}"
+VOL_LABEL="LOGITECNO"
+
+log()  { printf '\n\033[1;36m[%s]\033[0m %s\n' "$1" "$2"; }
+ok()   { printf '  \033[1;32mOK\033[0m %s\n' "$1"; }
+warn() { printf '  \033[1;33mAVISO\033[0m %s\n' "$1"; }
+die()  { printf '\n\033[1;31mERRO:\033[0m %s\n' "$1" >&2; exit 1; }
+
+[[ $EUID -eq 0 ]] || die "execute com sudo: sudo ./build-usb.sh"
+
+require() { command -v "$1" >/dev/null 2>&1 || die "'$1' nao encontrado. Instale: $2"; }
+
+log "1/8" "Verificando pre-requisitos"
+require parted      "apt install parted"
+require mkfs.vfat   "apt install dosfstools"
+require losetup     "apt install util-linux"
+require grub-install "apt install grub-pc-bin grub-efi-amd64-bin"
+require cpio        "apt install cpio"
+require depmod      "apt install kmod"
+[[ -x /bin/busybox ]] || [[ -x /usr/bin/busybox ]] || die "busybox estatico ausente. Instale: apt install busybox-static"
+
+BUSYBOX="$(command -v busybox)"
+file "$BUSYBOX" | grep -q "statically linked" || die "$BUSYBOX nao e estatico. Instale busybox-static"
+ok "busybox: $BUSYBOX"
+
+KREL="$(uname -r)"
+VMLINUZ="/boot/vmlinuz-$KREL"
+MODDIR="/lib/modules/$KREL"
+[[ -f "$VMLINUZ" ]] || die "$VMLINUZ nao existe. Instale linux-image-$KREL"
+[[ -d "$MODDIR" ]] || die "$MODDIR nao existe"
+ok "kernel: $VMLINUZ"
+
+[[ -f "$PROJECT_ROOT/agent/go.mod" ]] || die "agent/go.mod ausente"
+
+log "2/8" "Compilando agente estatico"
+( cd "$PROJECT_ROOT/agent" && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o "$WORK/collect" . ) \
+  || die "falha ao compilar o agente"
+file "$WORK/collect" | grep -q "statically linked" || die "binario nao e estatico"
+ok "agente: $(du -h "$WORK/collect" | cut -f1)"
+
+log "3/8" "Montando initramfs (busybox + modulos + agente)"
+rm -rf "$WORK/initramfs"
+IR="$WORK/initramfs"
+mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,lib/modules,tmp}
+
+cp "$BUSYBOX" "$IR/bin/busybox"
+chmod 755 "$IR/bin/busybox"
+
+cp "$SCRIPT_DIR/init" "$IR/init"
+chmod 755 "$IR/init"
+
+mkdir -p "$IR/agent"
+cp "$WORK/collect" "$IR/agent/collect"
+chmod 755 "$IR/agent/collect"
+
+# Copia apenas os subsistemas necessarios — nao o /lib/modules inteiro.
+KROOT="$IR/lib/modules/$KREL"
+mkdir -p "$KROOT"
+for sub in drivers/usb drivers/scsi drivers/ata drivers/block drivers/nvme \
+           fs/fat fs/vfat fs/nls fs/isofat kernel/lib; do
+  [ -d "$MODDIR/kernel/$sub" ] && mkdir -p "$KROOT/kernel/$sub" && \
+    cp -a "$MODDIR/kernel/$sub/." "$KROOT/kernel/$sub/" 2>/dev/null || true
+done
+
+depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou — modprobe pode nao resolver deps"
+
+( cd "$IR" && find . -print0 | cpio --null -o -H newc --quiet | gzip -9 ) > "$WORK/initrd.img"
+ok "initramfs: $(du -h "$WORK/initrd.img" | cut -f1)"
+
+log "4/8" "Criando imagem de disco ($IMG_SIZE)"
+mkdir -p "$OUTDIR"
+rm -f "$IMG"
+truncate -s "$IMG_SIZE" "$IMG"
+
+# Particao unica, comecando em 1MiB (espaco para o core.img do GRUB no MBR).
+parted -s "$IMG" mklabel msdos
+parted -s "$IMG" mkpart primary fat32 1MiB 100%
+parted -s "$IMG" set 1 boot on
+
+LOOP="$(losetup --find --show --partscan "$IMG")"
+trap 'umount "$WORK/mnt" 2>/dev/null || true; losetup -d "$LOOP" 2>/dev/null || true' EXIT
+PART="${LOOP}p1"
+[[ -b "$PART" ]] || die "particao $PART nao apareceu"
+ok "loop: $LOOP"
+
+log "5/8" "Formatando FAT32 ($VOL_LABEL)"
+mkfs.vfat -F 32 -n "$VOL_LABEL" "$PART" >/dev/null
+ok "FAT32 criado"
+
+mkdir -p "$WORK/mnt"
+mount "$PART" "$WORK/mnt"
+MNT="$WORK/mnt"
+
+log "6/8" "Copiando kernel, initramfs e agente"
+mkdir -p "$MNT/boot" "$MNT/agent" "$MNT/coletas"
+cp "$VMLINUZ"        "$MNT/boot/vmlinuz"
+cp "$WORK/initrd.img" "$MNT/boot/initrd.img"
+cp "$WORK/collect"   "$MNT/agent/collect"
+chmod +x "$MNT/agent/collect"
+
+[[ -f "$SCRIPT_DIR/config.env.example" ]] && \
+  cp "$SCRIPT_DIR/config.env.example" "$MNT/config.env"
+
+ok "arquivos copiados"
+
+log "7/8" "Instalando GRUB (UEFI + BIOS)"
+grub-install --target=x86_64-efi \
+  --efi-directory="$MNT" \
+  --boot-directory="$MNT/boot" \
+  --removable --no-nvram --recheck >/dev/null 2>&1 \
+  || die "grub-install UEFI falhou"
+
+grub-install --target=i386-pc \
+  --boot-directory="$MNT/boot" \
+  --recheck "$LOOP" >/dev/null 2>&1 \
+  || warn "grub-install BIOS falhou — o pendrive so vai bootar em UEFI"
+
+cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
+set timeout=3
+set default=0
+
+insmod all_video
+insmod fat
+insmod search_label
+insmod search
+
+menuentry "LogiTecno Inventory" {
+    search --no-floppy --set=root --label LOGITECNO
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=4
+    initrd /boot/initrd.img
+}
+
+menuentry "LogiTecno Inventory (diagnostico)" {
+    search --no-floppy --set=root --label LOGITECNO
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7 nomodeset
+    initrd /boot/initrd.img
+}
+EOF
+
+ok "GRUB instalado"
+
+sync
+umount "$MNT"
+losetup -d "$LOOP"
+trap - EXIT
+
+log "8/8" "Pronto"
+cat <<EOF
+
+============================================================
+  BUILD CONCLUIDO
+============================================================
+  Imagem: $IMG ($(du -h "$IMG" | cut -f1))
+
+  Testar em BIOS (QEMU):
+    sudo ./test-qemu.sh bios
+
+  Testar em UEFI (QEMU):
+    sudo ./test-qemu.sh uefi
+
+  Gravar no pendrive:
+    sudo ./flash-usb.sh /dev/sdX
+
+============================================================
+EOF

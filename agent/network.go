@@ -1,49 +1,42 @@
 package main
 
 import (
-	"context"
 	"net"
-	"net/http"
+	"net/url"
 	"time"
 )
 
 type NetStatus struct {
-	Online   bool   `json:"online"`
-	PingOK   bool   `json:"ping_ok"`
-	DNSOK    bool   `json:"dns_ok"`
-	HTTPOK   bool   `json:"http_ok"`
-	CheckedAt string `json:"checked_at"`
+	Online bool   `json:"online"`
+	PingOK bool   `json:"ping_ok"`
+	Dest   string `json:"dest,omitempty"`
 }
 
-// checkNetwork faz 3 verificações com timeout curto.
-// Não bloqueia o fluxo se falhar — apenas registra o estado.
-func checkNetwork() NetStatus {
-	status := NetStatus{
-		CheckedAt: time.Now().UTC().Format(time.RFC3339),
+// checkNetwork testa o host do webhook diretamente, nao 1.1.1.1.
+// Rede corporativa com proxy/captive portal passa no ping e falha no POST.
+func checkNetwork(webhookURL string) NetStatus {
+	host := "1.1.1.1:53"
+	dest := "1.1.1.1"
+
+	if u, err := url.Parse(webhookURL); err == nil && u.Host != "" {
+		h := u.Hostname()
+		port := u.Port()
+		if port == "" {
+			if u.Scheme == "https" {
+				port = "443"
+			} else {
+				port = "80"
+			}
+		}
+		host = net.JoinHostPort(h, port)
+		dest = host
 	}
 
-	// 1. Ping (TCP na verdade — ICMP precisa de root e é lento)
-	conn, err := net.DialTimeout("tcp", "1.1.1.1:53", 2*time.Second)
-	if err == nil {
-		status.PingOK = true
-		conn.Close()
+	conn, err := net.DialTimeout("tcp", host, 3*time.Second)
+	if err != nil {
+		return NetStatus{Online: false, PingOK: false, Dest: dest}
 	}
+	conn.Close()
 
-	// 2. DNS
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if _, err := net.DefaultResolver.LookupHost(ctx, "one.one.one.one"); err == nil {
-		status.DNSOK = true
-	}
-
-	// 3. HTTP
-	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://connectivitycheck.gstatic.com/generate_204")
-	if err == nil {
-		status.HTTPOK = true
-		resp.Body.Close()
-	}
-
-	status.Online = status.PingOK && status.DNSOK && status.HTTPOK
-	return status
+	return NetStatus{Online: true, PingOK: true, Dest: dest}
 }
