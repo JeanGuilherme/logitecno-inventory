@@ -1,0 +1,43 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261202-150614.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-149-generic
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+  [1;32mOK[0m agente: 5.5M
+
+[1;36m[3/8][0m Montando initramfs (busybox + modulos + agente)
+  [1;32mOK[0m modulos: 518 arquivos
+  [1;32mOK[0m initramfs: 14M
+
+[1;36m[4/8][0m Criando imagem de disco (2G)
+  [1;32mOK[0m loop: /dev/loop0
+
+[1;36m[5/8][0m Formatando FAT32 (LOGITECNO)
+  [1;32mOK[0m FAT32 criado
+
+[1;36m[6/8][0m Copiando kernel, initramfs e agente
+  [1;32mOK[0m arquivos copiados
+
+[1;36m[7/8][0m Instalando GRUB (UEFI + BIOS)
+  [1;32mOK[0m GRUB instalado
+
+[1;36m[8/8][0m Pronto
+
+============================================================
+  BUILD CONCLUIDO
+============================================================
+  Imagem: /home/jean/logitecno-inventory/iso/logitecno-usb.img (53M)
+
+  Testar em BIOS (QEMU):
+    sudo ./test-qemu.sh bios
+
+  Testar em UEFI (QEMU):
+    sudo ./test-qemu.sh uefi
+
+  Gravar no pendrive:
+    sudo ./flash-usb.sh /dev/sdX
+
+============================================================
