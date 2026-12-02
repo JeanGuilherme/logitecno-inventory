@@ -14,33 +14,42 @@ const tempoEsperaID = 90 * time.Second
 
 func main() {
 	cfg := loadConfig()
-
 	printBanner(cfg)
 
-	// 1. Pede o ID MSCM antes de qualquer coleta.
-	idMSCM := pedirIDMSCM(cfg)
+	idMSCM := obterIDMSCM(cfg)
 
-	// 2. Coleta.
 	inv := collectInventory()
+	inv.Lote = cfg.Lote
 	inv.IDMSCM = idMSCM
 	if inv.IDFornecedor == "" {
 		inv.IDFornecedor = cfg.IDFornecedor
+	}
+	if cfg.Lote == "" {
+		inv.Errors = append(inv.Errors, "lote nao informado no config.env")
 	}
 	if idMSCM == "" {
 		inv.Errors = append(inv.Errors, "id_mscm nao informado")
 	}
 
-	// 3. Mostra na tela exatamente o que sera gravado.
 	printDadosParaGravar(inv)
 
-	// 4. Grava no pendrive com fsync.
+	// Reserva o numero ANTES de gravar o registro. Se faltar energia entre
+	// as duas operacoes, perde-se um numero (inofensivo) em vez de repetir
+	// um ID, que quebraria a rastreabilidade do lote.
+	proximo := reservarProximoID(cfg, idMSCM)
+
 	if err := queueAppend(inv); err != nil {
-		printErro("falha ao gravar no pendrive: " + err.Error())
+		printErro("FALHA AO GRAVAR NO PENDRIVE: " + err.Error())
+		if proximo != "" {
+			printWarn("numero " + proximo + " ja foi reservado no config.env — nao sera reutilizado")
+		}
 	} else {
 		printOk(fmt.Sprintf("gravado em %s (%d registro(s) no lote)", queuePath(), queueCount()))
+		if proximo != "" {
+			printOk("proximo ID MSCM no config.env: " + proximo)
+		}
 	}
 
-	// 5. Webhook e best-effort: o dado ja esta no pendrive.
 	sent := false
 	switch {
 	case cfg.ForceOffline:
@@ -61,28 +70,47 @@ func main() {
 		printOk("enviado ao webhook")
 	}
 
-	// 6. Resultado e desligamento.
 	printResultadoFinal(inv, sent)
-	contagemRegressiva(10)
+
+	if cfg.SemPrompt {
+		contagemRegressiva(3)
+	} else {
+		contagemRegressiva(10)
+	}
 	powerOff()
 }
 
-func pedirIDMSCM(cfg Config) string {
-	pular := os.Getenv("LOGITECNO_SEM_PROMPT") == "1"
+func reservarProximoID(cfg Config, usado string) string {
+	if usado == "" {
+		return ""
+	}
+	prox, err := proximoID(usado)
+	if err != nil {
+		printWarn("ID nao incrementado: " + err.Error())
+		return ""
+	}
+	if err := gravarIDMSCM(cfg.Path, prox); err != nil {
+		printWarn("nao foi possivel atualizar " + cfg.Path + ": " + err.Error())
+		return ""
+	}
+	return prox
+}
 
-	if pular {
-		if cfg.LoteID != "" {
-			printInfo("id_mscm do config.env: " + cfg.LoteID)
+func obterIDMSCM(cfg Config) string {
+	if cfg.SemPrompt {
+		if cfg.IDMSCM != "" {
+			printInfo("modo sem prompt — id_mscm do config.env: " + cfg.IDMSCM)
+		} else {
+			printWarn("SEM_PROMPT=1 e sem ID_MSCM no config.env — coleta sem identificacao")
 		}
-		return cfg.LoteID
+		return cfg.IDMSCM
 	}
 
-	fmt.Printf("\n%s  ID MSCM do lote%s\n", cWhite, cReset)
-	if cfg.LoteID != "" {
-		fmt.Printf("  %s(padrao do config.env: %s — Enter para aceitar)%s\n", cGray, cfg.LoteID, cReset)
+	fmt.Printf("\n%s  ID MSCM da maquina%s\n", cWhite, cReset)
+	if cfg.IDMSCM != "" {
+		fmt.Printf("  %s(padrao do config.env: %s — Enter aceita)%s\n", cGray, cfg.IDMSCM, cReset)
 	}
-	fmt.Printf("  %sDigite e pressione Enter:", cCyan)
-	fmt.Printf(" %s", cReset)
+	fmt.Printf("  %sNumero e Enter:%s ", cCyan, cReset)
 	os.Stdout.Sync()
 
 	iniciarLeitor()
@@ -90,11 +118,11 @@ func pedirIDMSCM(cfg Config) string {
 	valor, ok := lerLinha(tempoEsperaID)
 	if !ok {
 		fmt.Println()
-		printWarn(fmt.Sprintf("nenhuma entrada em %ds — seguindo com o padrao", int(tempoEsperaID.Seconds())))
-		return cfg.LoteID
+		printWarn(fmt.Sprintf("sem entrada em %ds — usando o padrao", int(tempoEsperaID.Seconds())))
+		return cfg.IDMSCM
 	}
 	if valor == "" {
-		return cfg.LoteID
+		return cfg.IDMSCM
 	}
 	printOk("id_mscm: " + valor)
 	return valor

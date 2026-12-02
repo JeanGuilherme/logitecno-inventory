@@ -2,15 +2,24 @@ package main
 
 import (
 	"bufio"
+	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 )
 
+// Config reune tudo que vem do config.env do pendrive.
+// LOTE identifica a OPERACAO (fixo no pendrive).
+// IDMSCM identifica a MAQUINA individual (incrementado a cada coleta).
 type Config struct {
 	WebhookURL   string
-	LoteID       string
+	Lote         string
+	IDMSCM       string
 	IDFornecedor string
 	ForceOffline bool
+	SemPrompt    bool
+	Path         string
 }
 
 func envOr(key, def string) string {
@@ -20,17 +29,20 @@ func envOr(key, def string) string {
 	return def
 }
 
-// loadConfig le config.env do pendrive. Formato KEY=VALUE, uma por linha.
+// loadConfig le o config.env. Formato KEY=VALUE, uma por linha.
+// Aceita "ID_MSCM = \"000600\"" com espacos e aspas.
 func loadConfig() Config {
 	cfg := Config{
 		WebhookURL:   os.Getenv("LOGITECNO_WEBHOOK_URL"),
-		LoteID:       os.Getenv("LOGITECNO_LOTE"),
+		Lote:         os.Getenv("LOGITECNO_LOTE"),
+		IDMSCM:       os.Getenv("LOGITECNO_ID_MSCM"),
 		IDFornecedor: os.Getenv("LOGITECNO_ID_FORNECEDOR"),
 		ForceOffline: os.Getenv("LOGITECNO_OFFLINE") == "1",
+		SemPrompt:    os.Getenv("LOGITECNO_SEM_PROMPT") == "1",
+		Path:         envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
 	}
 
-	path := envOr("LOGITECNO_CONFIG", "/mnt/config.env")
-	f, err := os.Open(path)
+	f, err := os.Open(cfg.Path)
 	if err != nil {
 		return cfg
 	}
@@ -38,35 +50,130 @@ func loadConfig() Config {
 
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		linha := strings.TrimSpace(sc.Text())
+		if linha == "" || strings.HasPrefix(linha, "#") {
 			continue
 		}
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
+		k, v, ok := strings.Cut(linha, "=")
+		if !ok {
 			continue
 		}
-		key := strings.TrimSpace(parts[0])
-		val := strings.TrimSpace(strings.Trim(parts[1], `"'`))
+		chave := strings.TrimSpace(k)
+		valor := strings.Trim(strings.TrimSpace(v), `"'`)
 
-		switch key {
+		switch chave {
+		case "LOTE":
+			if cfg.Lote == "" {
+				cfg.Lote = valor
+			}
+		case "ID_MSCM":
+			if cfg.IDMSCM == "" {
+				cfg.IDMSCM = valor
+			}
 		case "WEBHOOK_URL":
 			if cfg.WebhookURL == "" {
-				cfg.WebhookURL = val
-			}
-		case "LOTE":
-			if cfg.LoteID == "" {
-				cfg.LoteID = val
+				cfg.WebhookURL = valor
 			}
 		case "ID_FORNECEDOR":
 			if cfg.IDFornecedor == "" {
-				cfg.IDFornecedor = val
+				cfg.IDFornecedor = valor
 			}
 		case "OFFLINE":
-			if val == "1" {
+			if valor == "1" {
 				cfg.ForceOffline = true
+			}
+		case "SEM_PROMPT":
+			if valor == "1" {
+				cfg.SemPrompt = true
 			}
 		}
 	}
 	return cfg
+}
+
+// proximoID incrementa preservando o zero-padding: "000600" -> "000601".
+func proximoID(atual string) (string, error) {
+	s := strings.TrimSpace(atual)
+	if s == "" {
+		return "", fmt.Errorf("ID vazio")
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("ID nao numerico: %q", s)
+	}
+	saida := strconv.FormatUint(n+1, 10)
+	for len(saida) < len(s) {
+		saida = "0" + saida
+	}
+	return saida, nil
+}
+
+// gravarIDMSCM troca APENAS a linha ID_MSCM.
+// LOTE nunca e tocado: ele identifica a operacao inteira.
+func gravarIDMSCM(caminho, novoID string) error {
+	b, err := os.ReadFile(caminho)
+	if err != nil {
+		return err
+	}
+
+	linhas := strings.Split(string(b), "\n")
+	alteradas := 0
+
+	for i, l := range linhas {
+		limpa := strings.TrimSpace(l)
+		if limpa == "" || strings.HasPrefix(limpa, "#") {
+			continue
+		}
+		k, _, ok := strings.Cut(l, "=")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(k) == "ID_MSCM" {
+			linhas[i] = "ID_MSCM=" + novoID
+			alteradas++
+		}
+	}
+
+	if alteradas == 0 {
+		linhas = append(linhas, "ID_MSCM="+novoID)
+	}
+
+	return gravarAtomico(caminho, []byte(strings.Join(linhas, "\n")))
+}
+
+// gravarAtomico evita config.env truncado se faltar energia no meio da escrita.
+func gravarAtomico(caminho string, dados []byte) error {
+	dir := filepath.Dir(caminho)
+
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	nomeTmp := tmp.Name()
+
+	if _, err := tmp.Write(dados); err != nil {
+		tmp.Close()
+		os.Remove(nomeTmp)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(nomeTmp)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(nomeTmp)
+		return err
+	}
+
+	if err := os.Rename(nomeTmp, caminho); err != nil {
+		os.Remove(caminho)
+		if err2 := os.Rename(nomeTmp, caminho); err2 != nil {
+			os.Remove(nomeTmp)
+			return err2
+		}
+	}
+
+	syncDir(dir)
+	return nil
 }

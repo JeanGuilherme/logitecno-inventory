@@ -22,8 +22,13 @@ func printBanner(cfg Config) {
 	fmt.Println("  LogiTecno Inventory — Coleta de Hardware")
 	fmt.Println("============================================================")
 	fmt.Printf("%s", cReset)
-	if cfg.LoteID != "" {
-		fmt.Printf("  Lote padrao: %s\n", cfg.LoteID)
+	if cfg.Lote != "" {
+		fmt.Printf("  Lote:       %s\n", cfg.Lote)
+	} else {
+		fmt.Printf("  %sLote:       (nao definido no config.env)%s\n", cYellow, cReset)
+	}
+	if cfg.IDMSCM != "" {
+		fmt.Printf("  ID inicial: %s\n", cfg.IDMSCM)
 	}
 }
 
@@ -42,6 +47,7 @@ func printDadosParaGravar(inv Inventory) {
 		fmt.Printf("  %s  %-14s %s\n", marca, label, valor)
 	}
 
+	linha("Lote", inv.Lote)
 	linha("ID MSCM", inv.IDMSCM)
 	linha("Fornecedor", inv.IDFornecedor)
 	linha("Serial", inv.Serial)
@@ -86,6 +92,7 @@ func printResultadoFinal(inv Inventory, sent bool) {
 		status = "GRAVADO + ENVIADO AO WEBHOOK"
 	}
 	fmt.Printf("  %s%s%s\n", cGreen, status, cReset)
+	fmt.Printf("  Lote:    %s\n", ouTraco(inv.Lote))
 	fmt.Printf("  ID MSCM: %s\n", ouTraco(inv.IDMSCM))
 	fmt.Printf("  Serial:  %s\n", ouTraco(inv.Serial))
 	fmt.Printf("  Modelo:  %s\n", ouTraco(inv.Model))

@@ -61,6 +61,7 @@ type Inventory struct {
 	Disks []Disk   `json:"disks"`
 	MACs  []string `json:"macs"`
 
+	Lote         string `json:"lote,omitempty"`
 	IDMSCM       string `json:"id_mscm,omitempty"`
 	IDFornecedor string `json:"id_fornecedor,omitempty"`
 
