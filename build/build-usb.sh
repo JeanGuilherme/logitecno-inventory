@@ -41,6 +41,7 @@ require losetup     "apt install util-linux"
 require grub-install "apt install grub-pc-bin grub-efi-amd64-bin"
 require cpio        "apt install cpio"
 require depmod      "apt install kmod"
+require unzstd      "apt install zstd"
 [[ -x /bin/busybox ]] || [[ -x /usr/bin/busybox ]] || die "busybox estatico ausente. Instale: apt install busybox-static"
 
 mkdir -p "$WORK"
@@ -95,32 +96,53 @@ ok "agente: $(du -h "$WORK/collect" | cut -f1)"
 log "3/8" "Montando initramfs (busybox + modulos + agente)"
 rm -rf "$WORK/initramfs"
 IR="$WORK/initramfs"
-mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,lib/modules,tmp}
+mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,tmp}
+mkdir -p "$IR/lib/modules/$KREL"
 
 cp "$BUSYBOX" "$IR/bin/busybox"
 chmod 755 "$IR/bin/busybox"
-
 cp "$SCRIPT_DIR/init" "$IR/init"
 chmod 755 "$IR/init"
-
 mkdir -p "$IR/agent"
 cp "$WORK/collect" "$IR/agent/collect"
 chmod 755 "$IR/agent/collect"
 
-# Copia apenas os subsistemas necessarios — nao o /lib/modules inteiro.
 KROOT="$IR/lib/modules/$KREL"
-mkdir -p "$KROOT"
+
+# fs/vfat NAO existe: vfat.ko e fat.ko moram em fs/fat.
 for sub in drivers/usb drivers/scsi drivers/ata drivers/block \
-           drivers/nvme drivers/virtio fs/fat fs/vfat fs/nls lib; do
-  [ -d "$MODDIR/kernel/$sub" ] && mkdir -p "$KROOT/kernel/$sub" && \
+           drivers/nvme drivers/virtio fs/fat fs/nls lib; do
+  if [ -d "$MODDIR/kernel/$sub" ]; then
+    mkdir -p "$KROOT/kernel/$sub"
     cp -a "$MODDIR/kernel/$sub/." "$KROOT/kernel/$sub/" 2>/dev/null || true
+  else
+    warn "diretorio ausente no kernel: kernel/$sub"
+  fi
 done
 
-depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou — modprobe pode nao resolver deps"
+# Ubuntu entrega .ko.zst. O busybox NAO descompacta zstd e falha com
+# "Invalid ELF header magic". Descompactar e obrigatorio.
+ZSTD_COUNT=$(find "$KROOT" -name '*.ko.zst' | wc -l)
+if [ "$ZSTD_COUNT" -gt 0 ]; then
+  find "$KROOT" -name '*.ko.zst' -print0 | \
+    while IFS= read -r -d '' f; do unzstd --rm -q "$f" 2>/dev/null || true; done
+  ok "descomprimidos $ZSTD_COUNT modulos (.ko.zst -> .ko)"
+fi
 
-MODCOUNT=$(find "$KROOT" -name '*.ko*' | wc -l)
-[[ "$MODCOUNT" -gt 50 ]] || die "apenas $MODCOUNT modulos copiados — copia de modulos quebrou"
-ok "modulos: $MODCOUNT arquivos"
+if find "$KROOT" \( -name '*.ko.xz' -o -name '*.ko.gz' \) -print -quit | grep -q .; then
+  die "modulos em xz/gz detectados — busybox nao carrega. Ajuste o build."
+fi
+
+# depmod DEPOIS de descompactar, senao modules.dep aponta para .ko.zst
+depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou"
+
+# Falha no build, nao no boot.
+for req in fat.ko vfat.ko usb-storage.ko sd_mod.ko ahci.ko nvme.ko; do
+  [ -n "$(find "$KROOT" -name "$req" -print -quit)" ] || die "modulo obrigatorio ausente: $req"
+done
+
+MODCOUNT=$(find "$KROOT" -name '*.ko' | wc -l)
+ok "modulos: $MODCOUNT arquivos .ko"
 
 ( cd "$IR" && find . -print0 | cpio --null -o -H newc --quiet | gzip -9 ) > "$WORK/initrd.img"
 ok "initramfs: $(du -h "$WORK/initrd.img" | cut -f1)"

@@ -30,6 +30,12 @@ for m in nls_cp437 nls_iso8859-1 nls_utf8 fat vfat \
   modprobe -q "$m" 2>/dev/null
 done
 
+if grep -qw vfat /proc/filesystems 2>/dev/null; then
+  echo "vfat: OK"
+else
+  echo "vfat: AUSENTE — drivers de FAT nao carregaram"
+fi
+
 # Espera ate 20s por qualquer dispositivo de bloco.
 i=0
 while [ "$i" -lt 20 ]; do
