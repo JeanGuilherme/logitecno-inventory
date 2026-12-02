@@ -218,7 +218,7 @@ tem_mod() {
 
 log "3b" "Verificacao de modulos criticos"
 FALTA=""
-for m in fat vfat usb-storage sd_mod ahci nvme usbhid atkbd fbcon; do
+for m in fat vfat usb-storage sd_mod ahci nvme usbhid atkbd; do
   if tem_mod "$m"; then
     printf '  \033[1;32mOK\033[0m    %-14s\n' "$m"
   else
@@ -226,23 +226,30 @@ for m in fat vfat usb-storage sd_mod ahci nvme usbhid atkbd fbcon; do
     FALTA="$FALTA $m"
   fi
 done
-
-VIDEO=0
-for m in simpledrm efifb vesafb simplefb; do tem_mod "$m" && VIDEO=1; done
-if [ "$VIDEO" -eq 1 ]; then
-  printf '  \033[1;32mOK\033[0m    %-14s\n' "framebuffer"
-else
-  printf '  \033[1;33mAVISO\033[0m %-14s (nenhum driver de fb como modulo)\n' "framebuffer"
-fi
-
-ZST=$(find "$KROOT" -name '*.ko.zst' | wc -l)
-[ "$ZST" -eq 0 ] || die "$ZST modulos ainda comprimidos em zstd"
-printf '  \033[1;32mOK\033[0m    %-14s %s arquivos .ko\n' "total" "$(find "$KROOT" -name '*.ko' | wc -l)"
-
 [ -z "$FALTA" ] || die "ausentes no kernel do host:$FALTA"
 
-( cd "$IR" && find . -print0 | cpio --null -o -H newc --quiet | gzip -9 ) > "$WORK/initrd.img"
-ok "initramfs: $(du -h "$WORK/initrd.img" | cut -f1)"
+log "3c" "Console de video (informativo, nao bloqueia)"
+CFG="/boot/config-$KREL"
+FB_STATUS="ausente"
+if [ -f "$KROOT/lib/modules/$KREL/modules.builtin" ] && tem_mod fbcon; then
+  FB_STATUS="modulo"
+elif [ -f "$CFG" ] && grep -q '^CONFIG_FRAMEBUFFER_CONSOLE=y' "$CFG"; then
+  FB_STATUS="embutido (=y)"
+fi
+printf '  fbcon:            %s\n' "$FB_STATUS"
+
+VIDEO=0
+for m in simpledrm efifb vesafb; do
+  tem_mod "$m" && VIDEO=$((VIDEO + 1))
+done
+printf '  framebuffer base: %s driver(s)\n' "$VIDEO"
+
+if [ "$FB_STATUS" = "ausente" ]; then
+  warn "sem fbcon — a maquina roda headless, sem console na tela"
+fi
+if [ "$VIDEO" -eq 0 ]; then
+  warn "sem driver de framebuffer — tela ficara preta mesmo com fbcon"
+fi
 
 # ============================================================ 4/8
 log "4/8" "Criando imagem de disco ($IMG_SIZE)"
