@@ -5,27 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 )
 
-// Endpoint configurável por variável de ambiente.
-// Defina LOGITECNO_WEBHOOK_URL no ambiente ou no /etc/environment da ISO.
-const defaultWebhook = "https://n8n.vps1092.panel.speedfy.host/webhook/logitecno-inventory-mscm"
-
-func webhookURL() string {
-	if v := os.Getenv("LOGITECNO_WEBHOOK_URL"); v != "" {
-		return v
-	}
-	return defaultWebhook
-}
-
-// sendInventory envia o JSON com retry exponencial.
-// 3 tentativas: 2s, 4s, 8s.
-func sendInventory(inv Inventory) error {
-	url := webhookURL()
+// sendInventory envia o JSON com retry curto. Nao bloqueia por muito tempo:
+// o dado ja esta no pendrive, o webhook e conveniencia.
+func sendInventory(inv Inventory, url string) error {
 	if url == "" {
-		return fmt.Errorf("LOGITECNO_WEBHOOK_URL nao definida")
+		return fmt.Errorf("webhook nao configurado")
 	}
 
 	body, err := json.Marshal(inv)
@@ -33,13 +20,12 @@ func sendInventory(inv Inventory) error {
 		return fmt.Errorf("serializar: %w", err)
 	}
 
-	client := http.Client{Timeout: 10 * time.Second}
+	client := http.Client{Timeout: 8 * time.Second}
 	var lastErr error
 
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
-			wait := time.Duration(1<<attempt) * time.Second
-			time.Sleep(wait)
+			time.Sleep(2 * time.Second)
 		}
 
 		req, err := http.NewRequest("POST", url, bytes.NewReader(body))
@@ -48,6 +34,7 @@ func sendInventory(inv Inventory) error {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Schema-Version", schemaVersion)
+		req.Header.Set("X-Machine-Serial", inv.Serial)
 
 		resp, err := client.Do(req)
 		if err != nil {
@@ -62,5 +49,5 @@ func sendInventory(inv Inventory) error {
 		lastErr = fmt.Errorf("status %d", resp.StatusCode)
 	}
 
-	return fmt.Errorf("3 tentativas falharam: %w", lastErr)
+	return lastErr
 }
