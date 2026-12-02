@@ -2,9 +2,6 @@
 #
 # LogiTecno Inventory — gera usb.img (disco cru, 1 particao FAT32, GRUB UEFI+BIOS)
 # Kernel + initramfs proprio (busybox) + agente Go estatico + dmidecode.
-#
-# Uso: sudo -E env "PATH=$PATH" ./build-usb.sh
-# Saida: ../iso/logitecno-usb.img
 
 set -euo pipefail
 
@@ -26,7 +23,7 @@ echo "Log: $LOG"
 log()  { printf '\n\033[1;36m[%s]\033[0m %s\n' "$1" "$2"; }
 ok()   { printf '  \033[1;32mOK\033[0m %s\n' "$1"; }
 warn() { printf '  \033[1;33mAVISO\033[0m %s\n' "$1"; }
-die()  { printf '\n\033[1;31mERRO:\033[0m %s\n' "$1" >&2; printf 'Log completo: %s\n' "$LOG" >&2; exit 1; }
+die()  { printf '\n\033[1;31mERRO:\033[0m %s\n' "$1" >&2; printf 'Log: %s\n' "$LOG" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "execute com sudo"
 
@@ -50,31 +47,27 @@ require dmidecode    "apt install dmidecode"
 
 [[ -x /bin/busybox ]] || [[ -x /usr/bin/busybox ]] || die "busybox estatico ausente: apt install busybox-static"
 BUSYBOX="$(command -v busybox)"
-file "$BUSYBOX" | grep -q "statically linked" || die "$BUSYBOX nao e estatico. Instale busybox-static"
+file "$BUSYBOX" | grep -q "statically linked" || die "$BUSYBOX nao e estatico"
 ok "busybox: $BUSYBOX"
 
 KREL="$(uname -r)"
 VMLINUZ="/boot/vmlinuz-$KREL"
 MODDIR="/lib/modules/$KREL"
-[[ -f "$VMLINUZ" ]] || die "$VMLINUZ nao existe. Instale linux-image-$KREL"
+KCONF="/boot/config-$KREL"
+[[ -f "$VMLINUZ" ]] || die "$VMLINUZ nao existe"
 [[ -d "$MODDIR" ]]  || die "$MODDIR nao existe"
 ok "kernel: $VMLINUZ"
 
 [[ -f "$PROJECT_ROOT/agent/go.mod" ]] || die "agent/go.mod ausente"
-
 mkdir -p "$WORK"
 
-log "1b" "Modulos de console no host (diagnostico)"
-for m in fbcon simpledrm efifb vesafb drm drm_kms_helper usbhid atkbd; do
-  arq=$(find "$MODDIR/kernel" -name "$m.ko*" -print -quit 2>/dev/null || true)
-  if [ -n "$arq" ]; then
-    printf '  %-16s modulo (%s)\n' "$m" "${arq#"$MODDIR/"}"
-  elif grep -qE "/${m}\.ko" "$MODDIR/modules.builtin" 2>/dev/null; then
-    printf '  %-16s EMBUTIDO (=y)\n' "$m"
-  else
-    printf '  %-16s AUSENTE\n' "$m"
-  fi
-done
+log "1b" "Video no kernel do host"
+if [ -f "$KCONF" ]; then
+  grep -E '^CONFIG_(FRAMEBUFFER_CONSOLE|FB_EFI|FB_VESA|DRM_SIMPLEDRM|SYSFB_SIMPLEFB|DRM_FBDEV_EMULATION)=' "$KCONF" \
+    | sed 's/^/  /' || true
+else
+  warn "$KCONF nao existe — nao consigo consultar o config do kernel"
+fi
 
 # ============================================================ 2/8
 log "2/8" "Compilando agente estatico"
@@ -91,14 +84,14 @@ if [[ -z "$GO_BIN" ]]; then
     done
   fi
 fi
-[[ -n "$GO_BIN" ]] || die "'go' nao encontrado. Rode: sudo -E env \"PATH=\$PATH\" ./build/build-usb.sh"
+[[ -n "$GO_BIN" ]] || die "'go' nao encontrado. Use: sudo -E env \"PATH=\$PATH\" ./build/build-usb.sh"
 ok "go: $GO_BIN"
 
 export GOCACHE="$WORK/gocache"
 export GOMODCACHE="$WORK/gomodcache"
 
 if [[ "${SKIP_BUILD:-0}" == "1" && -x "$WORK/collect" ]]; then
-  ok "reutilizando binario existente (SKIP_BUILD=1)"
+  ok "reutilizando binario existente"
 else
   ( cd "$PROJECT_ROOT/agent" && CGO_ENABLED=0 GOOS=linux "$GO_BIN" build \
       -trimpath -ldflags="-s -w" -o "$WORK/collect" . ) || die "falha ao compilar o agente"
@@ -108,17 +101,17 @@ file "$WORK/collect" | grep -q "statically linked" || die "binario nao e estatic
 ok "agente: $(du -h "$WORK/collect" | cut -f1)"
 
 # ============================================================ 3/8
-log "3/8" "Montando initramfs (busybox + dmidecode + modulos + agente)"
+log "3/8" "Montando initramfs"
 
 rm -rf "$WORK/initramfs"
 IR="$WORK/initramfs"
 KROOT="$IR/lib/modules/$KREL"
 mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,tmp,usr/bin} "$KROOT"
 
-cp "$BUSYBOX"  "$IR/bin/busybox"; chmod 755 "$IR/bin/busybox"
-cp "$SCRIPT_DIR/init" "$IR/init"; chmod 755 "$IR/init"
+cp "$BUSYBOX"         "$IR/bin/busybox"; chmod 755 "$IR/bin/busybox"
+cp "$SCRIPT_DIR/init" "$IR/init";        chmod 755 "$IR/init"
 mkdir -p "$IR/agent"
-cp "$WORK/collect" "$IR/agent/collect"; chmod 755 "$IR/agent/collect"
+cp "$WORK/collect"    "$IR/agent/collect"; chmod 755 "$IR/agent/collect"
 
 DMIDECODE="$(command -v dmidecode)"
 cp -L "$DMIDECODE" "$IR/usr/bin/dmidecode"; chmod 755 "$IR/usr/bin/dmidecode"
@@ -139,10 +132,7 @@ descomprimir() {
   esac
 }
 
-nome_de_path() {
-  local b; b=$(basename "$1")
-  printf '%s' "${b%%.ko*}"
-}
+nome_de_path() { local b; b=$(basename "$1"); printf '%s' "${b%%.ko*}"; }
 
 MODS_OK=0
 MODS_AUSENTES=""
@@ -184,17 +174,29 @@ copia_modulo() {
   return 0
 }
 
+# --- armazenamento (obrigatorio) ---
 for m in fat vfat nls_cp437 nls_iso8859-1 nls_utf8 \
-         usbcore xhci-hcd xhci-pci ehci-pci ohci-pci uhci-hcd \
          scsi_mod sd_mod usb-storage uas libata libahci ahci \
-         nvme-core nvme virtio virtio_ring virtio_pci virtio_blk \
-         usbhid hid hid-generic i8042 serio atkbd \
-         drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem simpledrm \
-         fb fbcon softcursor bitblit font \
-         drm drm_kms_helper simpledrm efifb vesafb fbcon dmi-sysfs; do
+         nvme-core nvme virtio virtio_ring virtio_pci virtio_blk; do
   copia_modulo "$m"
 done
 
+# --- teclado (obrigatorio: a tela de confirmacao espera Enter) ---
+for m in usbcore xhci-hcd xhci-pci ehci-pci ohci-pci uhci-hcd \
+         usbhid hid hid-generic i8042 serio atkbd; do
+  copia_modulo "$m"
+done
+
+# --- video (obrigatorio: sem framebuffer nao ha tela) ---
+for m in drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem drm_ttm_helper \
+         simpledrm efifb vesafb simplefb fb fbcon softcursor bitblit font; do
+  copia_modulo "$m"
+done
+
+modprobe_list=""
+for m in dmi-sysfs; do copia_modulo "$m"; done
+
+# --- rede (opcional) ---
 for m in e1000 e1000e igb r8169 tg3 alx ixgbe virtio_net; do
   copia_modulo "$m"
 done
@@ -203,14 +205,17 @@ for f in modules.builtin modules.builtin.modinfo modules.order; do
   [ -f "$MODDIR/$f" ] && cp "$MODDIR/$f" "$KROOT/$f" 2>/dev/null || true
 done
 
-find "$KROOT" -name '*.ko.zst' -print0 | while IFS= read -r -d '' f; do descomprimir "$f"; done
-find "$KROOT" -name '*.ko.xz'  -print0 | while IFS= read -r -d '' f; do descomprimir "$f"; done
-find "$KROOT" -name '*.ko.gz'  -print0 | while IFS= read -r -d '' f; do descomprimir "$f"; done
+for e in ko.zst ko.xz ko.gz; do
+  find "$KROOT" -name "*.$e" -print0 | while IFS= read -r -d '' f; do descomprimir "$f"; done
+done
 
 depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou"
 
 ok "modulos copiados: $MODS_OK (+ dependencias)"
-[ -n "$MODS_AUSENTES" ] && warn "inexistentes no host:$MODS_AUSENTES"
+[ -n "$MODS_AUSENTES" ] && warn "nao existem como modulo no host:$MODS_AUSENTES"
+
+# ============================================================ 3b
+log "3b" "Verificacao"
 
 tem_mod() {
   [ -n "$(find "$KROOT" -name "${1}.ko" -print -quit 2>/dev/null)" ] && return 0
@@ -218,43 +223,41 @@ tem_mod() {
   return 1
 }
 
-log "3b" "Verificacao de modulos criticos"
 FALTA=""
-for m in fat vfat usb-storage sd_mod ahci nvme usbhid atkbd; do
+for m in fat vfat usb-storage sd_mod ahci nvme usbhid hid-generic; do
   if tem_mod "$m"; then
-    printf '  \033[1;32mOK\033[0m    %-14s\n' "$m"
+    printf '  \033[1;32mOK\033[0m    %-16s\n' "$m"
   else
-    printf '  \033[1;31mFALTA\033[0m %-14s\n' "$m"
+    printf '  \033[1;31mFALTA\033[0m %-16s\n' "$m"
     FALTA="$FALTA $m"
   fi
 done
 [ -z "$FALTA" ] || die "ausentes no kernel do host:$FALTA"
 
-log "3c" "Console de video (informativo, nao bloqueia)"
-CFG="/boot/config-$KREL"
-FB_STATUS="ausente"
-if [ -f "$KROOT/lib/modules/$KREL/modules.builtin" ] && tem_mod fbcon; then
-  FB_STATUS="modulo"
-elif [ -f "$CFG" ] && grep -q '^CONFIG_FRAMEBUFFER_CONSOLE=y' "$CFG"; then
-  FB_STATUS="embutido (=y)"
-fi
-printf '  fbcon:            %s\n' "$FB_STATUS"
-
-VIDEO=0
-for m in simpledrm efifb vesafb; do
-  tem_mod "$m" && VIDEO=$((VIDEO + 1))
+FB=0
+for m in simpledrm efifb vesafb simplefb; do
+  if tem_mod "$m"; then
+    printf '  \033[1;32mOK\033[0m    %-16s framebuffer\n' "$m"
+    FB=1
+  fi
 done
-printf '  framebuffer base: %s driver(s)\n' "$VIDEO"
+if [ "$FB" -eq 0 ] && [ -f "$KCONF" ]; then
+  if grep -qE '^CONFIG_(FB_EFI|DRM_SIMPLEDRM|FB_VESA)=y' "$KCONF"; then
+    printf '  \033[1;32mOK\033[0m    %-16s embutido (=y)\n' "framebuffer"
+    FB=1
+  fi
+fi
+[ "$FB" -eq 1 ] || die "nenhum driver de framebuffer (simpledrm/efifb/vesafb) disponivel — a tela nao vai funcionar"
 
-if [ "$FB_STATUS" = "ausente" ]; then
-  warn "sem fbcon — a maquina roda headless, sem console na tela"
-fi
-if [ "$VIDEO" -eq 0 ]; then
-  warn "sem driver de framebuffer — tela ficara preta mesmo com fbcon"
-fi
+ZST=$(find "$KROOT" -name '*.ko.zst' | wc -l)
+[ "$ZST" -eq 0 ] || die "$ZST modulos ainda comprimidos"
+printf '  \033[1;32mOK\033[0m    %-16s %s arquivos .ko\n' "total" "$(find "$KROOT" -name '*.ko' | wc -l)"
+
+( cd "$IR" && find . -print0 | cpio --null -o -H newc --quiet | gzip -9 ) > "$WORK/initrd.img"
+ok "initramfs: $(du -h "$WORK/initrd.img" | cut -f1)"
 
 # ============================================================ 4/8
-log "4/8" "Criando imagem de disco ($IMG_SIZE)"
+log "4/8" "Criando imagem ($IMG_SIZE)"
 mkdir -p "$OUTDIR"
 rm -f "$IMG"
 truncate -s "$IMG_SIZE" "$IMG"
@@ -276,13 +279,12 @@ ok "loop: $LOOP"
 # ============================================================ 5/8
 log "5/8" "Formatando FAT32 ($VOL_LABEL)"
 mkfs.vfat -F 32 -n "$VOL_LABEL" "$PART" >/dev/null
-ok "FAT32 criado"
-
 mkdir -p "$MNT"
 mount "$PART" "$MNT"
+ok "FAT32 montado"
 
 # ============================================================ 6/8
-log "6/8" "Copiando kernel, initramfs e agente"
+log "6/8" "Copiando arquivos"
 mkdir -p "$MNT/boot" "$MNT/agent" "$MNT/coletas"
 cp "$VMLINUZ"         "$MNT/boot/vmlinuz"
 cp "$WORK/initrd.img" "$MNT/boot/initrd.img"
@@ -292,7 +294,7 @@ chmod +x "$MNT/agent/collect"
 ok "arquivos copiados"
 
 # ============================================================ 7/8
-log "7/8" "Instalando GRUB (UEFI + BIOS)"
+log "7/8" "Instalando GRUB"
 grub-install --target=x86_64-efi \
   --efi-directory="$MNT" \
   --boot-directory="$MNT/boot" \
@@ -302,15 +304,17 @@ grub-install --target=x86_64-efi \
 grub-install --target=i386-pc \
   --boot-directory="$MNT/boot" \
   --recheck "$LOOP" >/dev/null 2>&1 \
-  || warn "grub-install BIOS falhou — so vai bootar em UEFI"
+  || warn "grub-install BIOS falhou — so boota em UEFI"
 
 [[ -f "$MNT/EFI/BOOT/BOOTX64.EFI" ]] || die "BOOTX64.EFI nao foi gerado"
 
+# SEM 'insmod all_video': ele troca o modo do firmware e mata a saida de
+# texto do GRUB (menu invisivel, uma linha 'Graphic mode' na tela).
 cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
 set timeout=5
 set default=0
 
-insmod all_video
+insmod part_msdos
 insmod fat
 insmod search_label
 
@@ -320,9 +324,9 @@ menuentry "LogiTecno Inventory" {
     initrd /boot/initrd.img
 }
 
-menuentry "LogiTecno Inventory (BIOS antigo / sem framebuffer)" {
+menuentry "LogiTecno Inventory (BIOS antigo, sem framebuffer)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=ttyS0 console=tty0 loglevel=7 nomodeset vga=792 video=vesafb:mtrr:3,ywrap
+    linux /boot/vmlinuz rdinit=/init console=ttyS0 console=tty0 loglevel=7 nomodeset vga=792
     initrd /boot/initrd.img
 }
 EOF
@@ -340,12 +344,12 @@ cat <<EOF
 ============================================================
   BUILD CONCLUIDO
 ============================================================
-  Imagem: $IMG ($(du -h "$IMG" | cut -f1))
+  Imagem: $IMG ($(du -h "$IMG" | cut -f1 | tr -d '\n') usados)
 
-  Testar BIOS:  sudo ./test-qemu.sh bios
-  Testar UEFI:  sudo ./test-qemu.sh uefi
-  Testar video: sudo ./test-qemu.sh curses
-  Gravar:       sudo ./flash-usb.sh /dev/sdX
+  Testar BIOS:  sudo ./build/test-qemu.sh bios
+  Testar UEFI:  sudo ./build/test-qemu.sh uefi
+  Testar GTK:   sudo ./build/test-qemu.sh gtk
+  Gravar:       sudo ./build/flash-usb.sh /dev/sdX
 
 ============================================================
 EOF

@@ -36,7 +36,7 @@ done
 # tela fica muda mesmo com fbcon funcionando. Isso tambem
 # conserta o teclado: sem ele, o prompt do ID le do ttyS0.
 # ============================================================
-if [ -c /dev/tty0 ]; then
+if [ -c /dev/tty0 ] && [ -e /dev/fb0 ]; then
   exec </dev/tty0 >/dev/tty0 2>&1
   CONSOLE_OK=1
 else
