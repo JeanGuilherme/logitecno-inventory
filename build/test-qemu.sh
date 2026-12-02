@@ -29,6 +29,9 @@ case "$MODE" in
     ;;
   bios)
     ;;
+  gfx)
+    ARGS+=(-device VGA -display gtk)
+    ;;
   *)
     echo "Uso: $0 [bios|uefi]"; exit 1
     ;;

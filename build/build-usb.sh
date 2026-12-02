@@ -164,6 +164,32 @@ if [ "$ZSTD_COUNT" -gt 0 ]; then
   done
   ok "descomprimidos $ZSTD_COUNT modulos (.ko.zst -> .ko)"
 fi
+# Modulos de console e teclado. Ubuntu entrega todos como .ko e sem eles
+# o tty0 fica mudo e o teclado USB nao existe.
+copiar_mod() {
+  local nome="$1" cam
+  cam=$(find "$MODDIR/kernel" -name "${nome}.ko*" -print -quit 2>/dev/null)
+  [ -n "$cam" ] || return 0
+  local rel="${cam#$MODDIR/}"
+  mkdir -p "$IR/lib/modules/$KREL/$(dirname "$rel")"
+  cp -a "$cam" "$IR/lib/modules/$KREL/$rel"
+}
+
+for m in fbcon simpledrm efifb vesafb drm drm_kms_helper \
+         usbhid hid hid_generic i8042 serio atkbd; do
+  copiar_mod "$m"
+done
+
+CONSOLE_OK=0
+for m in fbcon simpledrm efifb; do
+  find "$KROOT" -name "${m}.ko*" -print -quit | grep -q . && CONSOLE_OK=$((CONSOLE_OK + 1))
+done
+[[ "$CONSOLE_OK" -ge 2 ]] || die "modulos de console ausentes (fbcon/simpledrm/efifb)"
+ok "console: $CONSOLE_OK modulos de video incluidos"
+
+for m in usbhid hid_generic atkbd; do
+  find "$KROOT" -name "${m}.ko*" -print -quit | grep -q . || warn "teclado $m ausente"
+done
 
 depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou"
 
@@ -250,7 +276,7 @@ insmod search
 
 menuentry "LogiTecno Inventory" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=4
+    linux /boot/vmlinuz rdinit=/init nomodeset console=tty0 console=ttyS0 loglevel=4
     initrd /boot/initrd.img
 }
 
@@ -259,6 +285,8 @@ menuentry "LogiTecno Inventory (diagnostico)" {
     linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7 nomodeset
     initrd /boot/initrd.img
 }
+
+
 EOF
 
 ok "GRUB instalado"
