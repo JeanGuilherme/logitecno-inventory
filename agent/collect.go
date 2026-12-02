@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,12 +33,15 @@ type Inventory struct {
 	SchemaVersion string    `json:"schema_version"`
 	CollectedAt   time.Time `json:"collected_at"`
 
-	Hostname     string `json:"hostname"`
-	Manufacturer string `json:"manufacturer"`
-	Model        string `json:"model"`
-	Serial       string `json:"serial"`
-	BoardSerial  string `json:"board_serial"`
-	BoardName    string `json:"board_name"`
+	Hostname string `json:"hostname"`
+
+	Manufacturer   string `json:"manufacturer"`
+	Model          string `json:"model"`
+	ModelCode      string `json:"model_code,omitempty"`
+	ProductVersion string `json:"product_version,omitempty"`
+	Serial         string `json:"serial"`
+	BoardSerial    string `json:"board_serial"`
+	BoardName      string `json:"board_name"`
 
 	ChassisType string `json:"chassis_type"`
 	ChassisCode int    `json:"chassis_code"`
@@ -66,38 +68,6 @@ type Inventory struct {
 	Errors  []string  `json:"errors,omitempty"`
 }
 
-// flexInt aceita 123, "123" e null. util-linux muda o tipo entre versoes.
-type flexInt int64
-
-func (f *flexInt) UnmarshalJSON(b []byte) error {
-	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
-	if s == "" || s == "null" {
-		*f = 0
-		return nil
-	}
-	v, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		*f = 0
-		return nil
-	}
-	*f = flexInt(v)
-	return nil
-}
-
-// flexBool aceita true/false, "1"/"0" e 1/0. lsblk -J mudou isso no 2.39.
-type flexBool bool
-
-func (f *flexBool) UnmarshalJSON(b []byte) error {
-	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
-	switch strings.ToLower(s) {
-	case "true", "1", "yes":
-		*f = true
-	default:
-		*f = false
-	}
-	return nil
-}
-
 func readFile(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -106,7 +76,15 @@ func readFile(path string) string {
 	return strings.TrimSpace(string(b))
 }
 
-var serialLixo = map[string]bool{
+func readEuint(path string) uint64 {
+	v, err := strconv.ParseUint(readFile(path), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+var valoresLixo = map[string]bool{
 	"to be filled by o.e.m.": true,
 	"to be filled":           true,
 	"default string":         true,
@@ -124,26 +102,61 @@ var serialLixo = map[string]bool{
 	"123456789":              true,
 	"invalid":                true,
 	"empty":                  true,
+	"oem":                    true,
+	"o.e.m.":                 true,
 	"0":                      true,
 	"-":                      true,
+	"1.0":                    true,
+	"1":                      true,
 }
 
-func serialValido(s string) bool {
+func valorValido(s string) bool {
 	s = strings.TrimSpace(s)
-	if len(s) < 3 {
+	if len(s) < 2 {
 		return false
 	}
-	if serialLixo[strings.ToLower(s)] {
-		return false
-	}
-	// "Default string", "To Be Filled By O.E.M" e variantes
 	low := strings.ToLower(s)
-	for _, bad := range []string{"to be filled", "default string", "system serial", "not specified"} {
+	if valoresLixo[low] {
+		return false
+	}
+	for _, bad := range []string{"to be filled", "default string", "not specified", "not applicable"} {
 		if strings.Contains(low, bad) {
 			return false
 		}
 	}
 	return true
+}
+
+func serialValido(s string) bool {
+	if !valorValido(s) || len(strings.TrimSpace(s)) < 3 {
+		return false
+	}
+	return true
+}
+
+// pareceCodigo identifica MTM de fabricante: só alfanumérico, sem espaço,
+// com pelo menos um dígito. Ex: 20HRCTO1WW, P7-1234, 90BX00ABBR.
+func pareceCodigo(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) < 4 || len(s) > 24 {
+		return false
+	}
+	if strings.ContainsAny(s, " ") {
+		return false
+	}
+	temDigito := false
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			temDigito = true
+		case r >= 'A' && r <= 'Z':
+		case r >= 'a' && r <= 'z':
+		case r == '-':
+		default:
+			return false
+		}
+	}
+	return temDigito
 }
 
 func collectInventory() Inventory {
@@ -157,16 +170,33 @@ func collectInventory() Inventory {
 
 	inv.Hostname, _ = os.Hostname()
 	inv.Manufacturer = readFile("/sys/class/dmi/id/sys_vendor")
-	inv.Model = readFile("/sys/class/dmi/id/product_name")
-	inv.BoardName = readFile("/sys/class/dmi/id/board_name")
 
-	// Serial com fallback em cascata: e o campo que a MSCM usa como chave.
+	nome := readFile("/sys/class/dmi/id/product_name")
+	versao := readFile("/sys/class/dmi/id/product_version")
+	inv.ProductVersion = versao
+
+	// Lenovo e alguns OEMs colocam o MTM em product_name e o nome
+	// comercial em product_version. Preferimos o nome legivel.
+	switch {
+	case pareceCodigo(nome) && valorValido(versao) && !pareceCodigo(versao):
+		inv.Model = versao
+		inv.ModelCode = nome
+	case valorValido(nome):
+		inv.Model = nome
+		inv.ModelCode = nome
+	default:
+		inv.Model = ""
+		inv.ModelCode = nome
+		inv.Errors = append(inv.Errors, "modelo de produto ausente ou invalido")
+	}
+
+	inv.BoardName = readFile("/sys/class/dmi/id/board_name")
+	inv.BoardSerial = readFile("/sys/class/dmi/id/board_serial")
+
 	prodSerial := readFile("/sys/class/dmi/id/product_serial")
 	chassisSerial := readFile("/sys/class/dmi/id/chassis_serial")
 	boardSerial := readFile("/sys/class/dmi/id/board_serial")
 	productUUID := readFile("/sys/class/dmi/id/product_uuid")
-
-	inv.BoardSerial = boardSerial
 
 	switch {
 	case serialValido(prodSerial):
@@ -186,9 +216,8 @@ func collectInventory() Inventory {
 		inv.Errors = append(inv.Errors, "product_uuid="+productUUID)
 	}
 
-	chassisRaw := readFile("/sys/class/dmi/id/chassis_type")
-	if chassisRaw != "" {
-		if code, err := strconv.Atoi(chassisRaw); err == nil {
+	if raw := readFile("/sys/class/dmi/id/chassis_type"); raw != "" {
+		if code, err := strconv.Atoi(raw); err == nil {
 			inv.ChassisCode = code
 			inv.ChassisType = chassisTypeName(code)
 		}
@@ -207,8 +236,7 @@ func collectInventory() Inventory {
 	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.HasPrefix(line, "model name") {
-				parts := strings.SplitN(line, ":", 2)
-				if len(parts) == 2 {
+				if parts := strings.SplitN(line, ":", 2); len(parts) == 2 {
 					inv.CPU = strings.TrimSpace(parts[1])
 				}
 				break
@@ -280,66 +308,76 @@ func chassisTypeName(code int) string {
 	}
 }
 
-// collectDisks ignora o proprio pendrive de boot (LOGITECNO_BOOT_DISK, exportado
-// pelo /init) e descarta discos de tamanho zero.
+// collectDisks le /sys/block diretamente. Sem lsblk: o initramfs nao tem
+// util-linux e o lsblk do busybox nao suporta -J.
 func collectDisks(inv *Inventory) {
-	out, err := exec.Command(
-		"lsblk", "-J", "-b", "-d",
-		"-o", "NAME,MODEL,SERIAL,SIZE,ROTA,TYPE,TRAN",
-	).Output()
+	entries, err := os.ReadDir("/sys/block")
 	if err != nil {
-		inv.Errors = append(inv.Errors, "lsblk indisponivel: "+err.Error())
-		return
-	}
-
-	var parsed struct {
-		Blockdevices []struct {
-			Name   string   `json:"name"`
-			Model  string   `json:"model"`
-			Serial string   `json:"serial"`
-			Size   flexInt  `json:"size"`
-			Rota   flexBool `json:"rota"`
-			Type   string   `json:"type"`
-			Tran   string   `json:"tran"`
-		} `json:"blockdevices"`
-	}
-
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		inv.Errors = append(inv.Errors, "lsblk parse: "+err.Error())
+		inv.Errors = append(inv.Errors, "sysfs /sys/block inacessivel: "+err.Error())
 		return
 	}
 
 	bootDisk := strings.TrimSpace(os.Getenv("LOGITECNO_BOOT_DISK"))
 
-	for _, d := range parsed.Blockdevices {
-		if d.Type != "disk" {
+	for _, e := range entries {
+		name := e.Name()
+
+		switch {
+		case strings.HasPrefix(name, "loop"),
+			strings.HasPrefix(name, "ram"),
+			strings.HasPrefix(name, "zram"),
+			strings.HasPrefix(name, "sr"),
+			strings.HasPrefix(name, "dm-"),
+			strings.HasPrefix(name, "md"):
 			continue
 		}
-		if bootDisk != "" && d.Name == bootDisk {
-			continue
-		}
-		size := int64(d.Size)
-		if size <= 0 {
+		if bootDisk != "" && name == bootDisk {
 			continue
 		}
 
-		rota := bool(d.Rota)
-		diskType := "HDD"
-		if !rota {
-			diskType = "SSD"
+		base := filepath.Join("/sys/block", name)
+
+		// Pendrive e leitor de cartao ficam de fora do inventario.
+		if readFile(filepath.Join(base, "removable")) == "1" {
+			continue
 		}
-		if strings.HasPrefix(d.Name, "nvme") {
-			diskType = "NVMe"
+
+		setores := readEuint(filepath.Join(base, "size"))
+		if setores == 0 {
+			continue
+		}
+
+		modelo := primeiroValido(
+			readFile(filepath.Join(base, "device", "model")),
+			readFile(filepath.Join(base, "device", "name")),
+			readFile(filepath.Join(base, "device", "vendor")),
+		)
+
+		serial := primeiroValido(
+			readFile(filepath.Join(base, "device", "serial")),
+			readFile(filepath.Join(base, "serial")),
+		)
+		if !valorValido(serial) {
+			serial = ""
+		}
+
+		rotacional := readFile(filepath.Join(base, "queue", "rotational")) == "1"
+		tipo := "HDD"
+		if !rotacional {
+			tipo = "SSD"
+		}
+		if strings.HasPrefix(name, "nvme") {
+			tipo = "NVMe"
 		}
 
 		inv.Disks = append(inv.Disks, Disk{
-			Name:       d.Name,
-			Model:      strings.TrimSpace(d.Model),
-			Serial:     strings.TrimSpace(d.Serial),
-			SizeBytes:  uint64(size),
-			Type:       diskType,
-			Rotational: rota,
-			Transport:  strings.TrimSpace(d.Tran),
+			Name:       name,
+			Model:      modelo,
+			Serial:     serial,
+			SizeBytes:  setores * 512,
+			Type:       tipo,
+			Rotational: rotacional,
+			Transport:  detectarTransporte(base, name),
 		})
 	}
 
@@ -348,31 +386,79 @@ func collectDisks(inv *Inventory) {
 	}
 }
 
-// collectMemoryModules usa dmidecode. Se a soma dos modulos for maior que o
-// MemTotal (que exclui memoria reservada), usa a soma.
+func detectarTransporte(base, name string) string {
+	if strings.HasPrefix(name, "nvme") {
+		return "nvme"
+	}
+	alvo, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return ""
+	}
+	t := strings.ToLower(alvo)
+	switch {
+	case strings.Contains(t, "/usb"):
+		return "usb"
+	case strings.Contains(t, "/nvme"):
+		return "nvme"
+	case strings.Contains(t, "/ata"), strings.Contains(t, "/sata"):
+		return "sata"
+	case strings.Contains(t, "/virtio"):
+		return "virtio"
+	}
+	return ""
+}
+
+func primeiroValido(campos ...string) string {
+	for _, c := range campos {
+		if valorValido(c) {
+			return strings.TrimSpace(c)
+		}
+	}
+	return ""
+}
+
+// collectMemoryModules usa dmidecode. O binario precisa existir no initramfs.
 func collectMemoryModules(inv *Inventory) {
 	out, err := exec.Command("dmidecode", "-t", "memory").Output()
 	if err != nil {
-		inv.Errors = append(inv.Errors, "dmidecode indisponivel: "+err.Error())
+		inv.Errors = append(inv.Errors, "dmidecode falhou: "+err.Error())
 		return
 	}
 
-	var current *MemoryModule
-	slotsTotal := 0
+	linhas := strings.Split(string(out), "\n")
 
-	for _, line := range strings.Split(string(out), "\n") {
+	// Type 16 informa o total de slots, mesmo os que o BIOS omite.
+	slotsDeclarados := 0
+	for _, line := range linhas {
+		if strings.Contains(line, "Number Of Devices:") {
+			if parts := strings.SplitN(line, ":", 2); len(parts) == 2 {
+				if n, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil {
+					slotsDeclarados = n
+				}
+			}
+		}
+	}
+
+	var atual *MemoryModule
+	contados := 0
+
+	commit := func() {
+		if atual != nil {
+			inv.RAMModules = append(inv.RAMModules, *atual)
+			atual = nil
+		}
+	}
+
+	for _, line := range linhas {
 		line = strings.TrimSpace(line)
 
 		if strings.HasPrefix(line, "Memory Device") && !strings.Contains(line, "Array") {
-			if current != nil {
-				inv.RAMModules = append(inv.RAMModules, *current)
-			}
-			current = &MemoryModule{}
-			slotsTotal++
+			commit()
+			atual = &MemoryModule{}
+			contados++
 			continue
 		}
-
-		if current == nil {
+		if atual == nil {
 			continue
 		}
 
@@ -386,51 +472,62 @@ func collectMemoryModules(inv *Inventory) {
 		switch key {
 		case "Size":
 			if !strings.Contains(val, "No Module") && val != "Unknown" {
-				current.SizeBytes = parseSizeToBytes(val)
+				atual.SizeBytes = parseSizeToBytes(val)
 			}
 		case "Type":
 			if val != "Unknown" && val != "" && val != "Other" {
-				current.Type = val
+				atual.Type = val
 			}
-		case "Speed":
-			fields := strings.Fields(val)
-			if len(fields) > 0 {
-				if mhz, err := strconv.Atoi(fields[0]); err == nil {
-					current.SpeedMHz = mhz
+		case "Speed", "Configured Memory Speed":
+			if atual.SpeedMHz == 0 {
+				if f := strings.Fields(val); len(f) > 0 {
+					if mhz, err := strconv.Atoi(f[0]); err == nil {
+						atual.SpeedMHz = mhz
+					}
 				}
 			}
 		case "Manufacturer":
-			if val != "Unknown" && val != "" && val != "Not Specified" {
-				current.Manufacturer = val
+			if valorValido(val) {
+				atual.Manufacturer = val
 			}
 		case "Serial Number":
-			if val != "Unknown" && val != "" && val != "Not Specified" {
-				current.Serial = val
+			if valorValido(val) {
+				atual.Serial = val
 			}
 		case "Locator":
 			if val != "" {
-				current.Slot = val
+				atual.Slot = val
 			}
 		}
 	}
+	commit()
 
-	if current != nil {
-		inv.RAMModules = append(inv.RAMModules, *current)
+	total := contados
+	if slotsDeclarados > total {
+		total = slotsDeclarados
 	}
+	inv.RAMSlotsTotal = total
 
-	inv.RAMSlotsTotal = slotsTotal
-	occupied := 0
+	ocupados := 0
 	var soma uint64
 	for _, m := range inv.RAMModules {
 		if m.SizeBytes > 0 {
-			occupied++
+			ocupados++
 			soma += m.SizeBytes
 		}
 	}
-	inv.RAMSlotsFree = slotsTotal - occupied
+	inv.RAMSlotsFree = total - ocupados
+	if inv.RAMSlotsFree < 0 {
+		inv.RAMSlotsFree = 0
+	}
 
+	// MemTotal exclui memoria reservada pelo firmware.
 	if soma > inv.RAMBytes {
 		inv.RAMBytes = soma
+	}
+
+	if total == 0 {
+		inv.Errors = append(inv.Errors, "dmidecode nao retornou slots de memoria")
 	}
 }
 
@@ -456,10 +553,11 @@ func parseSizeToBytes(s string) uint64 {
 	return 0
 }
 
-// collectMACs ignora interfaces virtuais (sem /device no sysfs).
+// collectMACs ignora interfaces virtuais: só aceita quem tem /device.
 func collectMACs(inv *Inventory) {
 	entries, err := os.ReadDir("/sys/class/net")
 	if err != nil {
+		inv.Errors = append(inv.Errors, "sysfs /sys/class/net inacessivel")
 		return
 	}
 	for _, e := range entries {
@@ -474,5 +572,8 @@ func collectMACs(inv *Inventory) {
 		if mac != "" && mac != "00:00:00:00:00:00" {
 			inv.MACs = append(inv.MACs, mac)
 		}
+	}
+	if len(inv.MACs) == 0 {
+		inv.Errors = append(inv.Errors, "nenhuma interface de rede fisica detectada")
 	}
 }

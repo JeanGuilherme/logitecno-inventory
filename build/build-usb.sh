@@ -42,6 +42,8 @@ require grub-install "apt install grub-pc-bin grub-efi-amd64-bin"
 require cpio        "apt install cpio"
 require depmod      "apt install kmod"
 require unzstd      "apt install zstd"
+require file        "apt install file"
+require ldd         "apt install libc-bin"
 [[ -x /bin/busybox ]] || [[ -x /usr/bin/busybox ]] || die "busybox estatico ausente. Instale: apt install busybox-static"
 
 mkdir -p "$WORK"
@@ -93,31 +95,66 @@ fi
 file "$WORK/collect" | grep -q "statically linked" || die "binario nao e estatico"
 ok "agente: $(du -h "$WORK/collect" | cut -f1)"
 
-log "3/8" "Montando initramfs (busybox + modulos + agente)"
+log "3/8" "Montando initramfs (busybox + dmidecode + modulos + agente)"
 rm -rf "$WORK/initramfs"
 IR="$WORK/initramfs"
-mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,tmp}
+mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,tmp,usr/bin}
 mkdir -p "$IR/lib/modules/$KREL"
 
 cp "$BUSYBOX" "$IR/bin/busybox"; chmod 755 "$IR/bin/busybox"
 cp "$SCRIPT_DIR/init" "$IR/init"; chmod 755 "$IR/init"
 mkdir -p "$IR/agent"; cp "$WORK/collect" "$IR/agent/collect"; chmod 755 "$IR/agent/collect"
 
+# dmidecode + bibliotecas dinamicas: sem ele nao ha modulos de RAM.
+copiar_com_libs() {
+  local bin="$1" destino="$2"
+  [ -x "$bin" ] || return 1
+  mkdir -p "$destino"
+  cp -L "$bin" "$destino/"
+  if file -L "$bin" | grep -q "dynamically linked"; then
+    ldd "$bin" 2>/dev/null | grep -oE '/[^ ]+' | while IFS= read -r lib; do
+      [ -f "$lib" ] || continue
+      mkdir -p "$IR$(dirname "$lib")"
+      cp -L "$lib" "$IR$lib"
+    done
+  fi
+  return 0
+}
+
+DMIDECODE="$(command -v dmidecode || true)"
+[[ -n "$DMIDECODE" ]] || die "dmidecode ausente no host. Instale: apt install dmidecode"
+copiar_com_libs "$DMIDECODE" "$IR/usr/bin" || die "falha ao copiar dmidecode"
+[[ -x "$IR/usr/bin/dmidecode" ]] || die "dmidecode nao entrou no initramfs"
+ok "dmidecode: $(du -h "$IR/usr/bin/dmidecode" | cut -f1)"
+
 KROOT="$IR/lib/modules/$KREL"
 
 for sub in drivers/usb drivers/scsi drivers/ata drivers/block \
-           drivers/nvme drivers/virtio fs/fat fs/nls lib; do
-  if [ -d "$MODDIR/kernel/$sub" ]; then
+           drivers/nvme drivers/virtio drivers/firmware fs/fat fs/nls lib \
+           drivers/net/ethernet/intel/e1000e \
+           drivers/net/ethernet/intel/e1000 \
+           drivers/net/ethernet/intel/igb \
+           drivers/net/ethernet/realtek \
+           drivers/net/ethernet/broadcom \
+           drivers/net/ethernet/atheros \
+           drivers/net/phy \
+           drivers/net/mii \
+           drivers/net/mdio \
+           drivers/net/virtio_net ; do
+  src="$MODDIR/kernel/$sub"
+  if [ -d "$src" ]; then
     mkdir -p "$KROOT/kernel/$sub"
-    cp -a "$MODDIR/kernel/$sub/." "$KROOT/kernel/$sub/" 2>/dev/null || true
+    cp -a "$src/." "$KROOT/kernel/$sub/" 2>/dev/null || true
+  elif compgen -G "${src}*" >/dev/null 2>&1; then
+    mkdir -p "$KROOT/kernel/$(dirname "$sub")"
+    cp -a "${src}"* "$KROOT/kernel/$(dirname "$sub")/" 2>/dev/null || true
   else
-    warn "sem kernel/$sub no host (provavelmente embutido no kernel)"
+    warn "sem kernel/$sub no host"
   fi
 done
 
-# Metadados: depmod e modprobe dependem deles para saber o que e embutido
 for f in modules.builtin modules.builtin.modinfo modules.order; do
-  if [ -f "$MODDIR/$f" ]; then cp "$MODDIR/$f" "$KROOT/$f" 2>/dev/null || true; fi
+  [ -f "$MODDIR/$f" ] && cp "$MODDIR/$f" "$KROOT/$f" 2>/dev/null || true
 done
 
 ZSTD_COUNT=$(find "$KROOT" -name '*.ko.zst' | wc -l)
@@ -128,28 +165,25 @@ if [ "$ZSTD_COUNT" -gt 0 ]; then
   ok "descomprimidos $ZSTD_COUNT modulos (.ko.zst -> .ko)"
 fi
 
-depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou — modprobe pode nao resolver dependencias"
+depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou"
 
-# Aceita modulo presente OU funcionalidade embutida no kernel (=y)
 check_mod() {
   local base="$1"
   if [ -n "$(find "$KROOT" -name "${base}.ko" -print -quit)" ]; then
-    printf '  \033[1;32mOK\033[0m    %-14s modulo\n' "$base"
-    return 0
+    printf '  \033[1;32mOK\033[0m    %-14s modulo\n' "$base"; return 0
   fi
   if grep -q "/${base}\.ko" "$KROOT/modules.builtin" 2>/dev/null; then
-    printf '  \033[1;32mOK\033[0m    %-14s embutido (=y)\n' "$base"
-    return 0
+    printf '  \033[1;32mOK\033[0m    %-14s embutido (=y)\n' "$base"; return 0
   fi
-  printf '  \033[1;31mFALTA\033[0m %-14s nem modulo nem embutido\n' "$base"
-  return 1
+  printf '  \033[1;31mFALTA\033[0m %-14s ausente\n' "$base"; return 1
 }
 
 FALHOU=0
-for m in fat vfat usb-storage sd_mod ahci nvme; do
-  check_mod "$m" || FALHOU=1
-done
-[ "$FALHOU" -eq 0 ] || die "kernel do host nao suporta um subsistema obrigatorio"
+for m in fat vfat usb-storage sd_mod ahci nvme; do check_mod "$m" || FALHOU=1; done
+[ "$FALHOU" -eq 0 ] || die "kernel do host nao suporta subsistema obrigatorio"
+
+# Rede e opcional: nao mata o build, mas avisa.
+for m in e1000e r8169 igb tg3; do check_mod "$m" >/dev/null 2>&1 || warn "NIC $m nao incluida"; done
 
 MODCOUNT=$(find "$KROOT" -name '*.ko' | wc -l)
 ok "modulos: $MODCOUNT arquivos .ko"
