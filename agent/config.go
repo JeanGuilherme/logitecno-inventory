@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// LOTE identifica a OPERACAO (fixo). IDMSCM identifica a MAQUINA (incremental).
 type Config struct {
 	WebhookURL     string
 	Lote           string
@@ -17,7 +18,8 @@ type Config struct {
 	ForceOffline   bool
 	SemPrompt      bool
 	Confirmar      bool
-	TempoConfirmar int
+	TempoConfirmar int // 0 = espera infinita
+	Debug          bool
 	Path           string
 }
 
@@ -37,14 +39,9 @@ func loadConfig() Config {
 		ForceOffline:   os.Getenv("LOGITECNO_OFFLINE") == "1",
 		SemPrompt:      os.Getenv("LOGITECNO_SEM_PROMPT") == "1",
 		Confirmar:      os.Getenv("LOGITECNO_CONFIRMAR") == "1",
-		TempoConfirmar: 900,
+		Debug:          os.Getenv("LOGITECNO_DEBUG") == "1",
+		TempoConfirmar: 0,
 		Path:           envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
-	}
-
-	if v := os.Getenv("LOGITECNO_TEMPO_CONFIRMA"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			cfg.TempoConfirmar = n
-		}
 	}
 
 	f, err := os.Open(cfg.Path)
@@ -96,8 +93,12 @@ func loadConfig() Config {
 				cfg.Confirmar = true
 			}
 		case "TEMPO_CONFIRMA":
-			if n, err := strconv.Atoi(valor); err == nil && n > 0 {
+			if n, err := strconv.Atoi(valor); err == nil && n >= 0 {
 				cfg.TempoConfirmar = n
+			}
+		case "DEBUG":
+			if valor == "1" {
+				cfg.Debug = true
 			}
 		}
 	}
@@ -153,6 +154,7 @@ func gravarIDMSCM(caminho, novoID string) error {
 	return gravarAtomico(caminho, []byte(strings.Join(linhas, "\n")))
 }
 
+// gravarAtomico evita config.env truncado se faltar energia no meio.
 func gravarAtomico(caminho string, dados []byte) error {
 	dir := filepath.Dir(caminho)
 
