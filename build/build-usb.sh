@@ -44,6 +44,8 @@ require depmod      "apt install kmod"
 require unzstd      "apt install zstd"
 require file        "apt install file"
 require ldd         "apt install libc-bin"
+require unxz        "apt install xz-utils"
+require gunzip      "apt install gzip"
 [[ -x /bin/busybox ]] || [[ -x /usr/bin/busybox ]] || die "busybox estatico ausente. Instale: apt install busybox-static"
 
 mkdir -p "$WORK"
@@ -98,121 +100,135 @@ ok "agente: $(du -h "$WORK/collect" | cut -f1)"
 log "3/8" "Montando initramfs (busybox + dmidecode + modulos + agente)"
 rm -rf "$WORK/initramfs"
 IR="$WORK/initramfs"
-mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,tmp,usr/bin}
-mkdir -p "$IR/lib/modules/$KREL"
+KROOT="$IR/lib/modules/$KREL"
+mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,tmp,usr/bin} "$KROOT"
 
 cp "$BUSYBOX" "$IR/bin/busybox"; chmod 755 "$IR/bin/busybox"
 cp "$SCRIPT_DIR/init" "$IR/init"; chmod 755 "$IR/init"
 mkdir -p "$IR/agent"; cp "$WORK/collect" "$IR/agent/collect"; chmod 755 "$IR/agent/collect"
 
-# dmidecode + bibliotecas dinamicas: sem ele nao ha modulos de RAM.
-copiar_com_libs() {
-  local bin="$1" destino="$2"
-  [ -x "$bin" ] || return 1
-  mkdir -p "$destino"
-  cp -L "$bin" "$destino/"
-  if file -L "$bin" | grep -q "dynamically linked"; then
-    ldd "$bin" 2>/dev/null | grep -oE '/[^ ]+' | while IFS= read -r lib; do
-      [ -f "$lib" ] || continue
-      mkdir -p "$IR$(dirname "$lib")"
-      cp -L "$lib" "$IR$lib"
-    done
+# ---------- dmidecode + bibliotecas dinamicas ----------
+DMIDECODE="$(command -v dmidecode || true)"
+[[ -n "$DMIDECODE" ]] || die "dmidecode ausente. Instale: apt install dmidecode"
+cp -L "$DMIDECODE" "$IR/usr/bin/dmidecode"; chmod 755 "$IR/usr/bin/dmidecode"
+if file -L "$DMIDECODE" | grep -q "dynamically linked"; then
+  while IFS= read -r lib; do
+    [ -f "$lib" ] || continue
+    mkdir -p "$IR$(dirname "$lib")"
+    cp -L "$lib" "$IR$lib"
+  done < <(ldd "$DMIDECODE" 2>/dev/null | grep -oE '/[^ ]+')
+fi
+ok "dmidecode: $(du -h "$IR/usr/bin/dmidecode" | cut -f1)"
+
+# ---------- modulos ----------
+descomprimir() {
+  case "$1" in
+    *.zst) unzstd --rm -q "$1" 2>/dev/null || true ;;
+    *.xz)  unxz   --rm -q "$1" 2>/dev/null || true ;;
+    *.gz)  gunzip    -q    "$1" 2>/dev/null || true ;;
+  esac
+}
+
+nome_de_path() {
+  local b; b=$(basename "$1"); printf '%s' "${b%%.ko*}"
+}
+
+MODS_OK=0
+MODS_AUSENTES=""
+JA_COPIADOS=" "
+
+copia_modulo() {
+  local nome="$1"
+  case " $JA_COPIADOS " in *" $nome "*) return 0 ;; esac
+  JA_COPIADOS="$JA_COPIADOS$nome "
+
+  local arq
+  arq=$(find "$MODDIR/kernel" -name "${nome}.ko*" -print -quit 2>/dev/null)
+  if [ -z "$arq" ]; then
+    grep -qE "/${nome}\.ko" "$MODDIR/modules.builtin" 2>/dev/null && return 0
+    MODS_AUSENTES="$MODS_AUSENTES $nome"
+    return 0
   fi
+
+  local rel="${arq#"$MODDIR/"}"
+  local dst="$KROOT/$rel"
+  if [ ! -f "$dst" ]; then
+    mkdir -p "$(dirname "$dst")"
+    if cp -a "$arq" "$dst" 2>/dev/null; then
+      descomprimir "$dst"
+      MODS_OK=$((MODS_OK + 1))
+    fi
+  fi
+
+  # Dependencias declaradas no modules.dep do host, recursivo.
+  local linha deps d
+  linha=$(grep -m1 -F "${rel}:" "$MODDIR/modules.dep" 2>/dev/null || true)
+  [ -n "$linha" ] || return 0
+  deps="${linha#*: }"
+  for d in $deps; do
+    [ -f "$MODDIR/$d" ] || continue
+    copia_modulo "$(nome_de_path "$d")"
+  done
   return 0
 }
 
-DMIDECODE="$(command -v dmidecode || true)"
-[[ -n "$DMIDECODE" ]] || die "dmidecode ausente no host. Instale: apt install dmidecode"
-copiar_com_libs "$DMIDECODE" "$IR/usr/bin" || die "falha ao copiar dmidecode"
-[[ -x "$IR/usr/bin/dmidecode" ]] || die "dmidecode nao entrou no initramfs"
-ok "dmidecode: $(du -h "$IR/usr/bin/dmidecode" | cut -f1)"
+for m in fat vfat nls_cp437 nls_iso8859-1 nls_utf8 \
+         usbcore xhci-hcd xhci-pci ehci-pci ohci-pci uhci-hcd \
+         scsi_mod sd_mod usb-storage uas libata libahci ahci \
+         nvme-core nvme virtio virtio_ring virtio_pci virtio_blk \
+         usbhid hid hid-generic i8042 serio atkbd \
+         drm drm_kms_helper simpledrm efifb vesafb fbcon \
+         dmi-sysfs; do
+  copia_modulo "$m"
+done
 
-KROOT="$IR/lib/modules/$KREL"
-
-for sub in drivers/usb drivers/scsi drivers/ata drivers/block \
-           drivers/nvme drivers/virtio drivers/firmware fs/fat fs/nls lib \
-           drivers/net/ethernet/intel/e1000e \
-           drivers/net/ethernet/intel/e1000 \
-           drivers/net/ethernet/intel/igb \
-           drivers/net/ethernet/realtek \
-           drivers/net/ethernet/broadcom \
-           drivers/net/ethernet/atheros \
-           drivers/net/phy \
-           drivers/net/mii \
-           drivers/net/mdio \
-           drivers/net/virtio_net ; do
-  src="$MODDIR/kernel/$sub"
-  if [ -d "$src" ]; then
-    mkdir -p "$KROOT/kernel/$sub"
-    cp -a "$src/." "$KROOT/kernel/$sub/" 2>/dev/null || true
-  elif compgen -G "${src}*" >/dev/null 2>&1; then
-    mkdir -p "$KROOT/kernel/$(dirname "$sub")"
-    cp -a "${src}"* "$KROOT/kernel/$(dirname "$sub")/" 2>/dev/null || true
-  else
-    warn "sem kernel/$sub no host"
-  fi
+# Rede e opcional: sem ela o agente grava local e segue.
+for m in e1000 e1000e igb r8169 tg3 alx ixgbe virtio_net; do
+  copia_modulo "$m"
 done
 
 for f in modules.builtin modules.builtin.modinfo modules.order; do
   [ -f "$MODDIR/$f" ] && cp "$MODDIR/$f" "$KROOT/$f" 2>/dev/null || true
 done
 
-ZSTD_COUNT=$(find "$KROOT" -name '*.ko.zst' | wc -l)
-if [ "$ZSTD_COUNT" -gt 0 ]; then
-  find "$KROOT" -name '*.ko.zst' -print0 | while IFS= read -r -d '' f; do
-    unzstd --rm -q "$f" 2>/dev/null || true
-  done
-  ok "descomprimidos $ZSTD_COUNT modulos (.ko.zst -> .ko)"
-fi
-# Modulos de console e teclado. Ubuntu entrega todos como .ko e sem eles
-# o tty0 fica mudo e o teclado USB nao existe.
-copiar_mod() {
-  local nome="$1" cam
-  cam=$(find "$MODDIR/kernel" -name "${nome}.ko*" -print -quit 2>/dev/null)
-  [ -n "$cam" ] || return 0
-  local rel="${cam#$MODDIR/}"
-  mkdir -p "$IR/lib/modules/$KREL/$(dirname "$rel")"
-  cp -a "$cam" "$IR/lib/modules/$KREL/$rel"
-}
-
-for m in fbcon simpledrm efifb vesafb drm drm_kms_helper \
-         usbhid hid hid_generic i8042 serio atkbd; do
-  copiar_mod "$m"
-done
-
-CONSOLE_OK=0
-for m in fbcon simpledrm efifb; do
-  find "$KROOT" -name "${m}.ko*" -print -quit | grep -q . && CONSOLE_OK=$((CONSOLE_OK + 1))
-done
-[[ "$CONSOLE_OK" -ge 2 ]] || die "modulos de console ausentes (fbcon/simpledrm/efifb)"
-ok "console: $CONSOLE_OK modulos de video incluidos"
-
-for m in usbhid hid_generic atkbd; do
-  find "$KROOT" -name "${m}.ko*" -print -quit | grep -q . || warn "teclado $m ausente"
-done
+# Rede de seguranca: nada comprimido pode sobrar.
+find "$KROOT" -name '*.ko.zst' -print0 | while IFS= read -r -d '' f; do descomprimir "$f"; done
+find "$KROOT" -name '*.ko.xz'  -print0 | while IFS= read -r -d '' f; do descomprimir "$f"; done
 
 depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou"
 
-check_mod() {
-  local base="$1"
-  if [ -n "$(find "$KROOT" -name "${base}.ko" -print -quit)" ]; then
-    printf '  \033[1;32mOK\033[0m    %-14s modulo\n' "$base"; return 0
-  fi
-  if grep -q "/${base}\.ko" "$KROOT/modules.builtin" 2>/dev/null; then
-    printf '  \033[1;32mOK\033[0m    %-14s embutido (=y)\n' "$base"; return 0
-  fi
-  printf '  \033[1;31mFALTA\033[0m %-14s ausente\n' "$base"; return 1
+ok "modulos copiados: $MODS_OK (+ dependencias)"
+[ -n "$MODS_AUSENTES" ] && warn "nao existem no host:$MODS_AUSENTES"
+
+# ---------- verificacao ----------
+tem_mod() {
+  [ -n "$(find "$KROOT" -name "${1}.ko" -print -quit 2>/dev/null)" ] && return 0
+  grep -qE "/${1}\.ko" "$KROOT/modules.builtin" 2>/dev/null && return 0
+  return 1
 }
 
-FALHOU=0
-for m in fat vfat usb-storage sd_mod ahci nvme; do check_mod "$m" || FALHOU=1; done
-[ "$FALHOU" -eq 0 ] || die "kernel do host nao suporta subsistema obrigatorio"
+FALTA=""
+for m in fbcon fat vfat usb-storage sd_mod ahci nvme usbhid atkbd; do
+  if tem_mod "$m"; then
+    printf '  \033[1;32mOK\033[0m    %-14s\n' "$m"
+  else
+    printf '  \033[1;31mFALTA\033[0m %-14s\n' "$m"
+    FALTA="$FALTA $m"
+  fi
+done
 
-# Rede e opcional: nao mata o build, mas avisa.
-for m in e1000e r8169 igb tg3; do check_mod "$m" >/dev/null 2>&1 || warn "NIC $m nao incluida"; done
+VIDEO=0
+for m in simpledrm efifb vesafb simplefb; do tem_mod "$m" && VIDEO=1; done
+if [ "$VIDEO" -eq 1 ]; then
+  printf '  \033[1;32mOK\033[0m    %-14s\n' "framebuffer"
+else
+  printf '  \033[1;31mFALTA\033[0m %-14s\n' "framebuffer"
+  FALTA="$FALTA framebuffer"
+fi
 
-MODCOUNT=$(find "$KROOT" -name '*.ko' | wc -l)
-ok "modulos: $MODCOUNT arquivos .ko"
+[ -z "$FALTA" ] || die "ausentes no kernel do host:$FALTA"
+
+ok "modulos finais: $(find "$KROOT" -name '*.ko' | wc -l) arquivos .ko"
 
 ( cd "$IR" && find . -print0 | cpio --null -o -H newc --quiet | gzip -9 ) > "$WORK/initrd.img"
 ok "initramfs: $(du -h "$WORK/initrd.img" | cut -f1)"
