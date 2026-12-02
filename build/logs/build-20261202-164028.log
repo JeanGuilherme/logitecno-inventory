@@ -1,0 +1,27 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261202-164028.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-149-generic
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+  [1;32mOK[0m agente: 5.3M
+
+[1;36m[3/8][0m Montando initramfs (busybox + dmidecode + modulos + agente)
+  [1;32mOK[0m dmidecode: 136K
+  [1;32mOK[0m modulos copiados: 26 (+ dependencias)
+  [1;33mAVISO[0m nao existem no host: efifb vesafb fbcon
+  [1;31mFALTA[0m fbcon         
+  [1;32mOK[0m    fat           
+  [1;32mOK[0m    vfat          
+  [1;32mOK[0m    usb-storage   
+  [1;32mOK[0m    sd_mod        
+  [1;32mOK[0m    ahci          
+  [1;32mOK[0m    nvme          
+  [1;32mOK[0m    usbhid        
+  [1;32mOK[0m    atkbd         
+  [1;32mOK[0m    framebuffer   
+
+[1;31mERRO:[0m ausentes no kernel do host: fbcon
+Log completo: /home/jean/logitecno-inventory/build/logs/build-20261202-164028.log
