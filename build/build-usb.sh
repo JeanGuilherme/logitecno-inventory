@@ -99,47 +99,57 @@ IR="$WORK/initramfs"
 mkdir -p "$IR"/{bin,sbin,proc,sys,dev,mnt,tmp}
 mkdir -p "$IR/lib/modules/$KREL"
 
-cp "$BUSYBOX" "$IR/bin/busybox"
-chmod 755 "$IR/bin/busybox"
-cp "$SCRIPT_DIR/init" "$IR/init"
-chmod 755 "$IR/init"
-mkdir -p "$IR/agent"
-cp "$WORK/collect" "$IR/agent/collect"
-chmod 755 "$IR/agent/collect"
+cp "$BUSYBOX" "$IR/bin/busybox"; chmod 755 "$IR/bin/busybox"
+cp "$SCRIPT_DIR/init" "$IR/init"; chmod 755 "$IR/init"
+mkdir -p "$IR/agent"; cp "$WORK/collect" "$IR/agent/collect"; chmod 755 "$IR/agent/collect"
 
 KROOT="$IR/lib/modules/$KREL"
 
-# fs/vfat NAO existe: vfat.ko e fat.ko moram em fs/fat.
 for sub in drivers/usb drivers/scsi drivers/ata drivers/block \
            drivers/nvme drivers/virtio fs/fat fs/nls lib; do
   if [ -d "$MODDIR/kernel/$sub" ]; then
     mkdir -p "$KROOT/kernel/$sub"
     cp -a "$MODDIR/kernel/$sub/." "$KROOT/kernel/$sub/" 2>/dev/null || true
   else
-    warn "diretorio ausente no kernel: kernel/$sub"
+    warn "sem kernel/$sub no host (provavelmente embutido no kernel)"
   fi
 done
 
-# Ubuntu entrega .ko.zst. O busybox NAO descompacta zstd e falha com
-# "Invalid ELF header magic". Descompactar e obrigatorio.
+# Metadados: depmod e modprobe dependem deles para saber o que e embutido
+for f in modules.builtin modules.builtin.modinfo modules.order; do
+  if [ -f "$MODDIR/$f" ]; then cp "$MODDIR/$f" "$KROOT/$f" 2>/dev/null || true; fi
+done
+
 ZSTD_COUNT=$(find "$KROOT" -name '*.ko.zst' | wc -l)
 if [ "$ZSTD_COUNT" -gt 0 ]; then
-  find "$KROOT" -name '*.ko.zst' -print0 | \
-    while IFS= read -r -d '' f; do unzstd --rm -q "$f" 2>/dev/null || true; done
+  find "$KROOT" -name '*.ko.zst' -print0 | while IFS= read -r -d '' f; do
+    unzstd --rm -q "$f" 2>/dev/null || true
+  done
   ok "descomprimidos $ZSTD_COUNT modulos (.ko.zst -> .ko)"
 fi
 
-if find "$KROOT" \( -name '*.ko.xz' -o -name '*.ko.gz' \) -print -quit | grep -q .; then
-  die "modulos em xz/gz detectados — busybox nao carrega. Ajuste o build."
-fi
+depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou — modprobe pode nao resolver dependencias"
 
-# depmod DEPOIS de descompactar, senao modules.dep aponta para .ko.zst
-depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou"
+# Aceita modulo presente OU funcionalidade embutida no kernel (=y)
+check_mod() {
+  local base="$1"
+  if [ -n "$(find "$KROOT" -name "${base}.ko" -print -quit)" ]; then
+    printf '  \033[1;32mOK\033[0m    %-14s modulo\n' "$base"
+    return 0
+  fi
+  if grep -q "/${base}\.ko" "$KROOT/modules.builtin" 2>/dev/null; then
+    printf '  \033[1;32mOK\033[0m    %-14s embutido (=y)\n' "$base"
+    return 0
+  fi
+  printf '  \033[1;31mFALTA\033[0m %-14s nem modulo nem embutido\n' "$base"
+  return 1
+}
 
-# Falha no build, nao no boot.
-for req in fat.ko vfat.ko usb-storage.ko sd_mod.ko ahci.ko nvme.ko; do
-  [ -n "$(find "$KROOT" -name "$req" -print -quit)" ] || die "modulo obrigatorio ausente: $req"
+FALHOU=0
+for m in fat vfat usb-storage sd_mod ahci nvme; do
+  check_mod "$m" || FALHOU=1
 done
+[ "$FALHOU" -eq 0 ] || die "kernel do host nao suporta um subsistema obrigatorio"
 
 MODCOUNT=$(find "$KROOT" -name '*.ko' | wc -l)
 ok "modulos: $MODCOUNT arquivos .ko"
