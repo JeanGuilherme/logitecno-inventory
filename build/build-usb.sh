@@ -28,6 +28,7 @@ die()  { printf '\n\033[1;31mERRO:\033[0m %s\n' "$1" >&2; exit 1; }
 
 require() { command -v "$1" >/dev/null 2>&1 || die "'$1' nao encontrado. Instale: $2"; }
 
+
 log "1/8" "Verificando pre-requisitos"
 require parted      "apt install parted"
 require mkfs.vfat   "apt install dosfstools"
@@ -36,6 +37,8 @@ require grub-install "apt install grub-pc-bin grub-efi-amd64-bin"
 require cpio        "apt install cpio"
 require depmod      "apt install kmod"
 [[ -x /bin/busybox ]] || [[ -x /usr/bin/busybox ]] || die "busybox estatico ausente. Instale: apt install busybox-static"
+
+mkdir -p "$WORK"
 
 BUSYBOX="$(command -v busybox)"
 file "$BUSYBOX" | grep -q "statically linked" || die "$BUSYBOX nao e estatico. Instale busybox-static"
