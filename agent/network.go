@@ -14,7 +14,6 @@ import (
 )
 
 // NetStatus viaja dentro do registro JSON e aparece na tela.
-// Dest e PingOK ficam por compatibilidade com o codigo ja existente.
 type NetStatus struct {
 	Online     bool   `json:"online"`
 	Dest       string `json:"dest,omitempty"`
@@ -53,8 +52,8 @@ func hostDeURL(u string) string {
 	return s
 }
 
-// pingTCP testa alcance com conexao TCP de verdade.
-// ICMP exige socket raw e binario ping, que o initramfs nao tem.
+// pingTCP testa alcance com conexao TCP real.
+// ICMP exige socket raw: nao existe no initramfs.
 func pingTCP(host string, timeout time.Duration) bool {
 	if host == "" {
 		return false
@@ -69,7 +68,7 @@ func pingTCP(host string, timeout time.Duration) bool {
 	return false
 }
 
-// estadoRede le a pilha real, sem executar binario externo.
+// estadoRede le a pilha real do sistema, sem binario externo.
 func estadoRede() (iface, ip, gw, dns string) {
 	ifs, err := net.Interfaces()
 	if err == nil {
@@ -256,16 +255,6 @@ func enviarWebhook(inv Inventory, cfg Config) NetStatus {
 	st.DurationMs = time.Since(inicio).Milliseconds()
 	st.Reason = fmt.Sprintf("%d tentativas: %s", st.Attempts, ultimo)
 	return st
-}
-
-// sendInventory mantem a assinatura antiga, baseada em error.
-func sendInventory(inv Inventory, url string) error {
-	cfg := Config{WebhookURL: url, WebhookTimeout: 12}
-	st := enviarWebhook(inv, cfg)
-	if st.Online {
-		return nil
-	}
-	return fmt.Errorf("%s", st.Reason)
 }
 
 // simplificarErro traduz erro de rede em algo acionavel no campo.
