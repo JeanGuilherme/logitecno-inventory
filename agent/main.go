@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"syscall"
 	"time"
 )
 
@@ -33,7 +31,6 @@ func main() {
 
 	printDadosParaGravar(inv)
 
-	// Dado e gravado antes da confirmacao: se o operador sair, nada se perde.
 	proximo := reservarProximoID(cfg, idMSCM)
 
 	if err := queueAppend(inv); err != nil {
@@ -65,18 +62,19 @@ func main() {
 		printOk("enviado ao webhook")
 	}
 
-	// Confronto com o cliente. A tela fica congelada aqui ate o Enter.
 	if cfg.Confirmar {
 		confirmarDados(inv, cfg)
 	}
 
 	printResultadoFinal(inv, sent)
 	contagemRegressiva(3)
-	powerOff()
+
+	// NAO desliga daqui. O pendrive esta montado read-write pelo /init.
+	// poweroff sem umount deixa o dirty bit do FAT ligado e a proxima
+	// coleta mostra "Volume was not properly unmounted". Quem desmonta
+	// e desliga e o /init, depois que este processo termina.
 }
 
-// confirmarDados segura a execucao ate o operador pressionar Enter.
-// Sem Enter, encerra sozinho apos o tempo configurado.
 func confirmarDados(inv Inventory, cfg Config) {
 	printConfirmacao(inv, cfg)
 
@@ -148,26 +146,5 @@ func contagemRegressiva(segundos int) {
 		fmt.Printf("\r  %sDesligando em %2ds...%s ", cYellow, i, cReset)
 		time.Sleep(time.Second)
 	}
-	fmt.Printf("\r  %sDesligando.%s                    \n", cRed, cReset)
-}
-
-func powerOff() {
-	if f, err := os.OpenFile("/", os.O_RDONLY, 0); err == nil {
-		f.Sync()
-		f.Close()
-	}
-	syscall.Sync()
-
-	if err := syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF); err != nil {
-		for _, p := range []string{"/sbin/poweroff", "/bin/poweroff", "/bin/busybox"} {
-			if _, err := os.Stat(p); err == nil {
-				if p == "/bin/busybox" {
-					exec.Command(p, "poweroff", "-f").Run()
-				} else {
-					exec.Command(p, "-f").Run()
-				}
-				return
-			}
-		}
-	}
+	fmt.Printf("\r  %sEncerrando coleta.%s          \n", cRed, cReset)
 }

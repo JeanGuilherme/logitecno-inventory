@@ -1,4 +1,7 @@
 #!/bin/busybox sh
+# /init — PID 1 do initramfs do LogiTecno Inventory.
+# Sem systemd, sem casper, sem squashfs.
+
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 /bin/busybox --install -s /bin 2>/dev/null
 
@@ -10,19 +13,29 @@ mount -t proc     proc     /proc 2>/dev/null
 mount -t sysfs    sysfs    /sys  2>/dev/null
 mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
 
-# --- Video: simpledrm cria o framebuffer em UEFI; fbcon desenha nele ---
-for m in drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem simpledrm fbcon; do
+# ============================================================
+# VIDEO — precisa vir ANTES do redirect de console.
+# simpledrm cria o framebuffer em UEFI; fbcon desenha nele.
+# ============================================================
+for m in drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem simpledrm \
+         efifb vesafb fbcon fb softcursor bitblit font; do
   modprobe -q "$m" 2>/dev/null
 done
 
-# --- Teclado ---
+# ============================================================
+# TECLADO
+# ============================================================
 for m in usbcore xhci-hcd ehci-pci uhci-hcd ohci-pci usbhid hid hid-generic \
          i8042 serio atkbd; do
   modprobe -q "$m" 2>/dev/null
 done
 
-# CRITICO: /dev/console e o ULTIMO console= da cmdline. Sem este redirect,
-# stdin/stdout ficam na serial e a tela fica muda mesmo com fbcon funcionando.
+# ============================================================
+# CONSOLE — /dev/console e o ULTIMO console= da cmdline.
+# Sem este redirect, stdin/stdout ficam na serial (ttyS0) e a
+# tela fica muda mesmo com fbcon funcionando. Isso tambem
+# conserta o teclado: sem ele, o prompt do ID le do ttyS0.
+# ============================================================
 if [ -c /dev/tty0 ]; then
   exec </dev/tty0 >/dev/tty0 2>&1
   CONSOLE_OK=1
@@ -30,13 +43,17 @@ else
   CONSOLE_OK=0
 fi
 
-# --- Armazenamento ---
+# ============================================================
+# ARMAZENAMENTO
+# ============================================================
 for m in nls_cp437 nls_iso8859-1 nls_utf8 fat vfat \
          scsi_mod sd_mod usb-storage uas libata libahci ahci \
          nvme-core nvme virtio virtio_ring virtio_pci virtio_blk; do
   modprobe -q "$m" 2>/dev/null
 done
 
+# dmi-sysfs expoe /sys/firmware/dmi/tables/DMI — o dmidecode le dali
+# sem depender de /dev/mem (bloqueado por CONFIG_STRICT_DEVMEM).
 modprobe -q dmi-sysfs 2>/dev/null
 
 i=0
@@ -48,7 +65,9 @@ while [ "$i" -lt 20 ]; do
 done
 
 echo ""
-echo "== LogiTecno Inventory =="
+echo "============================================================"
+echo "  LogiTecno Inventory"
+echo "============================================================"
 echo "kernel:  $(cat /proc/sys/kernel/osrelease 2>/dev/null)"
 echo "tty0:    $([ "$CONSOLE_OK" = 1 ] && echo OK || echo AUSENTE)"
 echo "fb:      $(ls /dev/fb* 2>/dev/null | tr '\n' ' ')"
@@ -61,6 +80,9 @@ fi
 echo "blocos:  $(ls -1 /dev/sd? /dev/vd? /dev/nvme?n? 2>/dev/null | tr '\n' ' ')"
 echo ""
 
+# ============================================================
+# PROCURA A PARTICAO DO PENDRIVE
+# ============================================================
 MNT=/mnt
 mkdir -p "$MNT"
 
@@ -78,11 +100,16 @@ done
 
 if [ -z "$BOOTPART" ]; then
   echo "ERRO: nenhuma particao FAT com /agent/collect encontrada."
+  echo ""
+  echo "Se 'blocos' acima esta vazio: faltam drivers no initramfs."
+  echo "Se ha dispositivos: a imagem foi gravada errada."
+  echo ""
   echo "Desligando em 45s..."
   sleep 45
   poweroff -f
 fi
 
+# Nome do disco (sem numero de particao) para o agente ignorar no inventario.
 BOOTDISK="$(basename "$BOOTPART")"
 case "$BOOTDISK" in
   nvme*n*p*) BOOTDISK="$(echo "$BOOTDISK" | sed 's/p[0-9]*$//')" ;;
@@ -96,22 +123,56 @@ export LOGITECNO_CONFIG="$MNT/config.env"
 
 mkdir -p "$MNT/coletas"
 
+# ============================================================
+# DIAGNOSTICO — se a tela falhar, isto responde sem precisar
+# de serial nem de mim. Fica no pendrive.
+# ============================================================
 dmesg 2>/dev/null | tail -150 > "$MNT/coletas/boot.log"
-echo "--- filesystems ---" >> "$MNT/coletas/boot.log"
-cat /proc/filesystems >> "$MNT/coletas/boot.log" 2>/dev/null
-echo "--- fb/vt ---" >> "$MNT/coletas/boot.log"
-ls -l /dev/fb* /dev/tty0 2>/dev/null >> "$MNT/coletas/boot.log"
-lsmod >> "$MNT/coletas/boot.log" 2>/dev/null
+{
+  echo "--- tty/fb ---"
+  ls -l /dev/fb* /dev/tty0 /dev/console 2>/dev/null
+  echo "--- filesystems ---"
+  cat /proc/filesystems
+  echo "--- modulos ---"
+  lsmod
+  echo "--- cmdline ---"
+  cat /proc/cmdline
+} >> "$MNT/coletas/boot.log" 2>/dev/null
 
+# ============================================================
+# AGENTE
+# ============================================================
 ( "$MNT/agent/collect" 2>&1; echo "EXIT:$?" ) | tee "$MNT/coletas/ultima-sessao.log"
-
-sync
-umount "$MNT" 2>/dev/null
-sync
+RC=$?
 
 echo ""
-echo "Sessao encerrada."
-sleep 2
+echo "Sessao encerrada. Sincronizando pendrive..."
+
+sync
+sleep 1
+
+# Desmontar e obrigatorio: sem umount, o dirty bit do FAT fica
+# ligado e a proxima coleta mostra "Volume was not properly unmounted".
+i=0
+DESMONTOU=0
+while [ "$i" -lt 10 ]; do
+  if umount "$MNT" 2>/dev/null; then
+    DESMONTOU=1
+    break
+  fi
+  sleep 1
+  i=$((i + 1))
+done
+
+if [ "$DESMONTOU" = 1 ]; then
+  echo "Pendrive desmontado com seguranca."
+else
+  echo "AVISO: nao foi possivel desmontar $MNT."
+  echo "O dirty bit do FAT pode ficar ligado."
+fi
+
+sync
+sleep 1
 poweroff -f
 
 while true; do sleep 3600; done
