@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// Um unico goroutine lendo stdin durante toda a execucao.
-// Evita o vazamento que existia no readWithTimeout antigo.
 var (
 	stdinLines chan string
 	stdinAtivo bool
@@ -19,7 +17,7 @@ func iniciarLeitor() {
 		return
 	}
 	stdinAtivo = true
-	stdinLines = make(chan string, 4)
+	stdinLines = make(chan string, 8)
 
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
@@ -31,8 +29,18 @@ func iniciarLeitor() {
 	}()
 }
 
+// lerLinha bloqueia ate uma linha chegar.
+// timeout <= 0 significa ESPERA INFINITA, nunca retorno imediato.
 func lerLinha(timeout time.Duration) (string, bool) {
 	iniciarLeitor()
+
+	if timeout <= 0 {
+		linha, ok := <-stdinLines
+		if !ok {
+			return "", false
+		}
+		return strings.TrimSpace(linha), true
+	}
 
 	select {
 	case linha, ok := <-stdinLines:

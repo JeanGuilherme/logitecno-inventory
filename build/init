@@ -12,11 +12,14 @@ mount -t proc     proc     /proc 2>/dev/null
 mount -t sysfs    sysfs    /sys  2>/dev/null
 mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
 
+# PRIMEIRA acao: calar o kernel no console. Sem isto, cada modprobe
+# imprime mensagem na tela e o operador ve boot em vez do resumo.
+dmesg -n 1 2>/dev/null
+echo 1 > /proc/sys/kernel/printk 2>/dev/null
+
 LOGF=/tmp/init.log
 : > "$LOGF"
 
-# Diagnostico vai para arquivo e serial, NUNCA para a tela.
-# A tela e do agente. O operador nao precisa ver modprobe.
 LOG() {
   printf '%s\n' "$*" >> "$LOGF" 2>/dev/null
   [ -c /dev/ttyS0 ] && printf '%s\n' "$*" > /dev/ttyS0 2>/dev/null
@@ -26,7 +29,7 @@ LOG() {
 LOG "kernel: $(cat /proc/sys/kernel/osrelease 2>/dev/null)"
 LOG "cmdline: $(cat /proc/cmdline 2>/dev/null)"
 
-# --- VIDEO (simpledrm usa deferred probe: /dev/fb0 demora) ---
+# --- VIDEO ---
 for m in drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem drm_ttm_helper \
          simpledrm efifb vesafb simplefb fbcon fb softcursor bitblit font; do
   modprobe -q "$m" 2>/dev/null
@@ -41,17 +44,16 @@ done
 
 LOG "fb0: $([ -e /dev/fb0 ] && echo "OK ($(cat /sys/class/graphics/fb0/name 2>/dev/null))" || echo "AUSENTE apos ${i}s")"
 
-# --- CONSOLE: assume a tela somente se houver framebuffer ---
+# --- CONSOLE ---
 if [ -c /dev/tty0 ] && [ -e /dev/fb0 ]; then
-  dmesg -n 1 2>/dev/null
   exec </dev/tty0 >/dev/tty0 2>&1
+  dmesg -n 1 2>/dev/null
+  echo 1 > /proc/sys/kernel/printk 2>/dev/null
+  printf '\033[2J\033[H' 2>/dev/null
   CONSOLE_OK=1
 else
   CONSOLE_OK=0
-  # Sem tela: usa serial como canal, se existir.
-  if [ -c /dev/ttyS0 ]; then
-    exec </dev/ttyS0 >/dev/ttyS0 2>&1
-  fi
+  [ -c /dev/ttyS0 ] && exec </dev/ttyS0 >/dev/ttyS0 2>&1
 fi
 
 # --- TECLADO ---
@@ -98,15 +100,12 @@ for d in /dev/vd?[0-9] /dev/sd?[0-9] /dev/sd?[0-9][0-9] /dev/nvme?n?p[0-9]; do
 done
 
 if [ -z "$BOOTPART" ]; then
-  # Este e o unico caso que merece a tela: sem pendrive nao ha coleta.
+  printf '\033[2J\033[H' 2>/dev/null
   echo ""
   echo "============================================================"
   echo "  ERRO: pendrive do LogiTecno nao encontrado"
   echo "============================================================"
   echo "  Nenhuma particao FAT com /agent/collect foi localizada."
-  echo "  Verifique se o pendrive esta conectado e grave a imagem"
-  echo "  com build/flash-usb.sh."
-  echo ""
   echo "  Desligando em 45s..."
   sleep 45
   poweroff -f
@@ -125,16 +124,13 @@ export LOGITECNO_CONFIG="$MNT/config.env"
 
 mkdir -p "$MNT/coletas"
 
-# --- EVIDENCIA no pendrive ---
+# --- EVIDENCIA ---
 cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
 {
   cat "$LOGF"
   echo ""
   echo "--- fb/vt ---"
   ls -l /dev/fb* /dev/tty0 /dev/console 2>/dev/null
-  for f in /sys/class/graphics/*/name; do
-    [ -f "$f" ] && echo "$(basename "$(dirname "$f")"): $(cat "$f")"
-  done
   echo "--- drm no dmesg ---"
   dmesg 2>/dev/null | grep -iE 'simpledrm|efifb|vesafb|drm|fb0|Console: switching' | tail -30
   echo "--- filesystems ---"
@@ -144,6 +140,7 @@ cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
 } > "$MNT/coletas/boot.log" 2>/dev/null
 
 # --- AGENTE ---
+printf '\033[2J\033[H' 2>/dev/null
 ( "$MNT/agent/collect" 2>&1; echo "EXIT:$?" ) | tee "$MNT/coletas/ultima-sessao.log"
 
 sync

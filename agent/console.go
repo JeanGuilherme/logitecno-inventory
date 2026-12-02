@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -13,104 +12,124 @@ const (
 	cRed    = "\033[1;31m"
 	cGreen  = "\033[1;32m"
 	cYellow = "\033[1;33m"
-	cGray   = "\033[0;90m"
+	cGray   = "\033[0;37m"
 	cWhite  = "\033[1;37m"
-	cCyan   = "\033[1;36m"
-	cVerde  = "\033[1;32m"
+	cCyan   = "\033[0;36m"
 )
 
 const largura = 60
 
-// printCabecalho aparece uma vez, antes do prompt de ID.
+func limparTela() {
+	fmt.Print("\033[2J\033[H")
+}
+
 func printCabecalho(cfg Config) {
 	linha := strings.Repeat("=", largura)
-	fmt.Printf("\n%s%s%s\n", cCyan, linha, cReset)
+	fmt.Printf("%s%s%s\n", cCyan, linha, cReset)
 	fmt.Printf("%s  LogiTecno Inventory%s\n", cBold, cReset)
 	fmt.Printf("%s%s%s\n", cCyan, linha, cReset)
-
 	if cfg.Lote != "" {
 		fmt.Printf("  %sLote:%s %s\n", cGray, cReset, cfg.Lote)
 	} else {
-		fmt.Printf("  %sLote:%s %s(nenhum no config.env)%s\n", cGray, cReset, cYellow, cReset)
+		fmt.Printf("  %sLote:%s %sNAO DEFINIDO no config.env%s\n", cGray, cReset, cYellow, cReset)
 	}
 }
 
-// printConfirmacao e a UNICA tela de dados. Tudo que o operador precisa
-// confrontar com a planilha do cliente esta aqui.
-func printConfirmacao(inv Inventory, cfg Config, r resultado) {
+// printHardware mostra o que foi detectado, antes de qualquer ID.
+func printHardware(inv Inventory) {
 	linha := strings.Repeat("=", largura)
-	traco := strings.Repeat("-", largura)
 
-	fmt.Printf("\n%s%s%s\n", cYellow, linha, cReset)
-	fmt.Printf("%s  CONFIRME OS DADOS COM A PLANILHA DO CLIENTE%s\n", cBold, cReset)
-	fmt.Printf("%s%s%s\n", cYellow, linha, cReset)
+	fmt.Printf("\n%s%s%s\n", cCyan, linha, cReset)
+	fmt.Printf("%s  HARDWARE DETECTADO%s\n", cBold, cReset)
+	fmt.Printf("%s%s%s\n", cCyan, linha, cReset)
 
 	campo := func(rotulo, valor string) {
 		if valor == "" {
 			valor = "-"
 		}
-		fmt.Printf("  %s%-10s%s %s\n", cWhite, rotulo, cReset, valor)
+		fmt.Printf("  %s%-11s%s %s\n", cWhite, rotulo, cReset, valor)
 	}
 
-	campo("LOTE", inv.Lote)
-	campo("ID MSCM", inv.IDMSCM)
+	campo("FABRICANTE", inv.Manufacturer)
 	campo("MODELO", inv.Model)
-	campo("PROCES.", truncar(inv.CPU, 46))
-	campo("MEMORIA", formatarBytes(inv.RAMBytes))
 	campo("SERIAL", inv.Serial)
+	campo("PROCES.", truncar(inv.CPU, 44))
+	campo("MEMORIA", formatarBytes(inv.RAMBytes))
 
 	if len(inv.Disks) == 0 {
 		campo("HD", "NAO DETECTADO")
 	} else {
 		d := inv.Disks[0]
-		modelo := d.Model
-		if modelo == "" {
-			modelo = "sem modelo"
+		m := d.Model
+		if m == "" {
+			m = "sem modelo"
 		}
 		campo("HD", fmt.Sprintf("%s %s [%s] %s",
-			d.Type, formatarBytes(d.SizeBytes), d.Name, truncar(modelo, 18)))
-
-		extras := len(inv.Disks) - 1
-		if extras > 0 {
-			resto := inv.Disks[1:]
-			if extras > 2 {
-				resto = resto[:2]
+			d.Type, formatarBytes(d.SizeBytes), d.Name, truncar(m, 16)))
+		for i, x := range inv.Disks[1:] {
+			if i >= 2 {
+				campo("", fmt.Sprintf("(+%d outros)", len(inv.Disks)-3))
+				break
 			}
-			for _, x := range resto {
-				campo("", fmt.Sprintf("%s %s [%s]", x.Type, formatarBytes(x.SizeBytes), x.Name))
-			}
-			if extras > 2 {
-				campo("", fmt.Sprintf("(+%d outros discos)", extras-2))
-			}
+			campo("", fmt.Sprintf("%s %s [%s]", x.Type, formatarBytes(x.SizeBytes), x.Name))
 		}
 	}
 
-	fmt.Printf("%s%s%s\n", cYellow, traco, cReset)
+	if inv.RAMSlotsTotal > 0 {
+		campo("SLOTS RAM", fmt.Sprintf("%d total, %d livre(s)",
+			inv.RAMSlotsTotal, inv.RAMSlotsFree))
+	}
 
-	// Status da gravacao
+	fmt.Printf("%s%s%s\n", cCyan, linha, cReset)
+}
+
+// printResumo e a tela final, com os IDs ja gravados.
+func printResumo(inv Inventory, cfg Config, r resultado) {
+	linha := strings.Repeat("=", largura)
+	traco := strings.Repeat("-", largura)
+
+	fmt.Printf("\n%s%s%s\n", cGreen, linha, cReset)
+	fmt.Printf("%s  COLETA CONCLUIDA%s\n", cBold, cReset)
+	fmt.Printf("%s%s%s\n", cGreen, linha, cReset)
+
+	campo := func(rotulo, valor string) {
+		if valor == "" {
+			valor = "-"
+		}
+		fmt.Printf("  %s%-11s%s %s\n", cWhite, rotulo, cReset, valor)
+	}
+
+	campo("LOTE", inv.Lote)
+	campo("ID MSCM", inv.IDMSCM)
+	campo("FORNECEDOR", inv.IDFornecedor)
+	campo("MODELO", inv.Model)
+	campo("SERIAL", inv.Serial)
+
+	fmt.Printf("%s%s%s\n", cGray, traco, cReset)
+
 	if r.gravaErr != nil {
-		fmt.Printf("  %sXX  FALHA AO GRAVAR: %s%s\n", cRed, r.gravaErr.Error(), cReset)
+		fmt.Printf("  %sXX%s  FALHA AO GRAVAR: %s\n", cRed, cReset, r.gravaErr.Error())
 	} else {
-		fmt.Printf("  %sOK  Gravado%s em coletas/queue.jsonl (%d registros)\n",
-			cVerde, cReset, queueCount())
+		fmt.Printf("  %sOK%s  Gravado em coletas/queue.jsonl (%d registros)\n",
+			cGreen, cReset, queueCount())
 	}
 
 	if r.proximo != "" {
-		fmt.Printf("  %sOK%s  Proximo ID MSCM: %s%s%s\n", cVerde, cReset, cBold, r.proximo, cReset)
+		fmt.Printf("  %sOK%s  Proximo ID MSCM: %s\n", cGreen, cReset, r.proximo)
 	} else if r.errProx != nil {
 		fmt.Printf("  %s!!%s  Proximo ID NAO atualizado: %s\n", cYellow, cReset, r.errProx.Error())
 	}
 
 	if r.webhookOK {
-		fmt.Printf("  %sOK%s  Enviado ao webhook\n", cVerde, cReset)
+		fmt.Printf("  %sOK%s  Enviado ao webhook\n", cGreen, cReset)
 	} else if !cfg.ForceOffline && cfg.WebhookURL != "" {
 		fmt.Printf("  %s--%s  Webhook nao enviado (dado salvo local)\n", cGray, cReset)
 	}
 
 	if r.duplicado {
 		fmt.Printf("%s%s%s\n", cRed, linha, cReset)
-		fmt.Printf("  %s!!  ATENCAO: o ID %s ja existe no arquivo.%s\n", cRed, inv.IDMSCM, cReset)
-		fmt.Printf("  %s    Verifique se e a mesma maquina ou um erro de digitacao.%s\n", cRed, cReset)
+		fmt.Printf("  %s!!  ID %s JA EXISTE no arquivo.%s\n", cRed, inv.IDMSCM, cReset)
+		fmt.Printf("  %s    Confira se e a mesma maquina ou erro de digitacao.%s\n", cRed, cReset)
 	}
 
 	if len(inv.Errors) > 0 {
@@ -120,12 +139,10 @@ func printConfirmacao(inv Inventory, cfg Config, r resultado) {
 		}
 	}
 
-	fmt.Printf("%s%s%s\n", cYellow, linha, cReset)
-	fmt.Printf("  %sSe estiver diferente do cliente, ANOTE antes de continuar.%s\n",
-		cYellow, cReset)
+	fmt.Printf("%s%s%s\n", cGreen, linha, cReset)
 }
 
-func printOk(msg string)   { fmt.Printf("  %sOK%s  %s\n", cVerde, cReset, msg) }
+func printOk(msg string)   { fmt.Printf("  %sOK%s  %s\n", cGreen, cReset, msg) }
 func printInfo(msg string) { fmt.Printf("  %s--%s  %s\n", cGray, cReset, msg) }
 func printWarn(msg string) { fmt.Printf("  %s!!%s  %s\n", cYellow, cReset, msg) }
 func printErro(msg string) { fmt.Printf("  %sXX%s  %s\n", cRed, cReset, msg) }
@@ -153,7 +170,6 @@ func formatarBytes(b uint64) string {
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
-// inventoryJSON existe para debug (DEBUG=1) e nao e exibido por padrao.
 func inventoryJSON(inv Inventory) string {
 	out, err := json.MarshalIndent(inv, "", "  ")
 	if err != nil {
@@ -161,5 +177,3 @@ func inventoryJSON(inv Inventory) string {
 	}
 	return string(out)
 }
-
-var _ = os.Stdout

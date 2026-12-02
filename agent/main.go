@@ -12,32 +12,49 @@ const schemaVersion = "1.0.0"
 
 const tempoEsperaID = 180 * time.Second
 
+type resultado struct {
+	proximo   string
+	errProx   error
+	gravaErr  error
+	duplicado bool
+	webhookOK bool
+}
+
 func main() {
 	cfg := loadConfig()
 
+	limparTela()
 	printCabecalho(cfg)
 
-	idMSCM := obterIDMSCM(cfg)
-
+	// 1. Coleta silenciosa.
 	inv := collectInventory()
 	inv.Lote = cfg.Lote
-	inv.IDMSCM = idMSCM
-	if inv.IDFornecedor == "" {
-		inv.IDFornecedor = cfg.IDFornecedor
-	}
+
+	// 2. Mostra o hardware ANTES de pedir qualquer ID.
+	printHardware(inv)
+
+	// 3. IDs, com sugestao do config.
+	inv.IDMSCM = pedirIDMSCM(cfg)
+	inv.IDFornecedor = pedirIDFornecedor(cfg)
+
 	if cfg.Lote == "" {
 		inv.Errors = append(inv.Errors, "lote nao informado no config.env")
 	}
-	if idMSCM == "" {
+	if inv.IDMSCM == "" {
 		inv.Errors = append(inv.Errors, "id_mscm nao informado")
 	}
 
-	// Reserva o numero ANTES de gravar: se faltar energia entre as duas
-	// operacoes, perde-se um numero (inofensivo) em vez de duplicar um ID.
-	proximo, errProx := reservarProximoID(cfg, idMSCM)
+	// 4. Persiste o fornecedor para virar sugestao na proxima maquina.
+	if inv.IDFornecedor != "" && inv.IDFornecedor != cfg.IDFornecedor {
+		if err := gravarChave(cfg.Path, "ID_FORNECEDOR", inv.IDFornecedor); err != nil {
+			printWarn("nao atualizou ID_FORNECEDOR no config: " + err.Error())
+		}
+	}
 
-	duplicado := idJaUsado(idMSCM)
+	// 5. Reserva o numero ANTES de gravar o registro.
+	proximo, errProx := reservarProximoID(cfg, inv.IDMSCM)
 
+	duplicado := idJaUsado(inv.IDMSCM)
 	gravaErr := queueAppend(inv)
 
 	sent := false
@@ -51,11 +68,13 @@ func main() {
 	}
 
 	if cfg.Debug {
-		printDebugJSON(inv)
+		p := filepath.Join(filepath.Dir(queuePath()), "ultimo.json")
+		_ = os.WriteFile(p, []byte(inventoryJSON(inv)), 0644)
+		printInfo("debug: " + p)
 	}
 
-	// Tela unica: dados + status + proximo ID + instrucao. Nada mais.
-	printConfirmacao(inv, cfg, resultado{
+	// 6. Resumo final.
+	printResumo(inv, cfg, resultado{
 		proximo:   proximo,
 		errProx:   errProx,
 		gravaErr:  gravaErr,
@@ -63,60 +82,76 @@ func main() {
 		webhookOK: sent,
 	})
 
+	// 7. Trava aqui ate o Enter.
 	if cfg.Confirmar {
-		esperarEnter(cfg)
+		esperarEnterFinal(cfg)
 	}
-
-	// Desmontar e desligar e responsabilidade do /init.
 }
 
-type resultado struct {
-	proximo   string
-	errProx   error
-	gravaErr  error
-	duplicado bool
-	webhookOK bool
-}
-
-// obterIDMSCM devolve o ID a usar nesta maquina.
-// Sem prompt: usa o do config.env (modo headless).
-// Com prompt: sugere o do config.env e aceita substituicao manual.
-func obterIDMSCM(cfg Config) string {
+func pedirIDMSCM(cfg Config) string {
 	if cfg.SemPrompt {
 		return cfg.IDMSCM
 	}
 
 	iniciarLeitor()
 
-	for tentativa := 0; tentativa < 3; tentativa++ {
+	for i := 0; i < 3; i++ {
 		fmt.Printf("\n  %sID MSCM da maquina%s\n", cWhite, cReset)
 		if cfg.IDMSCM != "" {
 			fmt.Printf("  %s(sugestao: %s — Enter aceita)%s\n", cGray, cfg.IDMSCM, cReset)
 		}
-		fmt.Printf("  %sNumero e Enter:%s ", cCyan, cReset)
+		fmt.Printf("  %s>%s ", cCyan, cReset)
 		os.Stdout.Sync()
 
-		valor, ok := lerLinha(tempoEsperaID)
+		v, ok := lerLinha(tempoEsperaID)
 		if !ok {
 			fmt.Println()
 			printWarn("sem entrada — usando a sugestao")
 			return cfg.IDMSCM
 		}
 
-		valor = strings.TrimSpace(valor)
-		if valor == "" {
+		v = strings.TrimSpace(v)
+		if v == "" {
 			return cfg.IDMSCM
 		}
-
-		if _, err := proximoID(valor); err != nil {
-			printErro("ID deve ser numerico. Tente de novo.")
+		if _, err := proximoID(v); err != nil {
+			printErro("ID MSCM deve ser numerico. Tente de novo.")
 			continue
 		}
-		return valor
+		return v
 	}
 
-	printWarn("3 tentativas invalidas — usando a sugestao do config.env")
+	printWarn("3 tentativas invalidas — usando a sugestao")
 	return cfg.IDMSCM
+}
+
+func pedirIDFornecedor(cfg Config) string {
+	if cfg.SemPrompt {
+		return cfg.IDFornecedor
+	}
+
+	iniciarLeitor()
+
+	fmt.Printf("\n  %sID FORNECEDOR (opcional)%s\n", cWhite, cReset)
+	if cfg.IDFornecedor != "" {
+		fmt.Printf("  %s(sugestao: %s — Enter aceita)%s\n", cGray, cfg.IDFornecedor, cReset)
+	} else {
+		fmt.Printf("  %s(Enter em branco deixa vazio)%s\n", cGray, cReset)
+	}
+	fmt.Printf("  %s>%s ", cCyan, cReset)
+	os.Stdout.Sync()
+
+	v, ok := lerLinha(tempoEsperaID)
+	if !ok {
+		fmt.Println()
+		return cfg.IDFornecedor
+	}
+
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return cfg.IDFornecedor
+	}
+	return v
 }
 
 func reservarProximoID(cfg Config, usado string) (string, error) {
@@ -127,14 +162,12 @@ func reservarProximoID(cfg Config, usado string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := gravarIDMSCM(cfg.Path, prox); err != nil {
+	if err := gravarChave(cfg.Path, "ID_MSCM", prox); err != nil {
 		return "", fmt.Errorf("nao gravou %s: %w", cfg.Path, err)
 	}
 	return prox, nil
 }
 
-// idJaUsado avisa quando o ID ja aparece no queue.jsonl, evitando duplicata
-// silenciosa causada por digitacao errada.
 func idJaUsado(id string) bool {
 	if id == "" {
 		return false
@@ -146,19 +179,12 @@ func idJaUsado(id string) bool {
 	return strings.Contains(string(b), `"id_mscm":"`+id+`"`)
 }
 
-func esperarEnter(cfg Config) {
-	fmt.Printf("\n  %sPressione %sENTER%s%s para desligar.%s",
-		cGreen, cBold, cReset, cGreen, cReset)
+func esperarEnterFinal(cfg Config) {
+	fmt.Printf("\n  %s%sPressione ENTER para desligar.%s\n", cGreen, cBold, cReset)
 	os.Stdout.Sync()
 
 	timeout := time.Duration(cfg.TempoConfirmar) * time.Second
 	if _, ok := lerLinha(timeout); !ok {
-		fmt.Printf("\n  %sSem confirmacao — encerrando.%s\n", cYellow, cReset)
+		fmt.Printf("  %sSem confirmacao — encerrando.%s\n", cYellow, cReset)
 	}
-}
-
-func printDebugJSON(inv Inventory) {
-	p := filepath.Join(filepath.Dir(queuePath()), "ultimo.json")
-	_ = os.WriteFile(p, []byte(inventoryJSON(inv)), 0644)
-	printInfo("debug: JSON em " + p)
 }

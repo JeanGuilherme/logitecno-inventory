@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// LOTE identifica a OPERACAO (fixo). IDMSCM identifica a MAQUINA (incremental).
 type Config struct {
 	WebhookURL     string
 	Lote           string
@@ -38,7 +37,7 @@ func loadConfig() Config {
 		IDFornecedor:   os.Getenv("LOGITECNO_ID_FORNECEDOR"),
 		ForceOffline:   os.Getenv("LOGITECNO_OFFLINE") == "1",
 		SemPrompt:      os.Getenv("LOGITECNO_SEM_PROMPT") == "1",
-		Confirmar:      os.Getenv("LOGITECNO_CONFIRMAR") == "1",
+		Confirmar:      os.Getenv("LOGITECNO_CONFIRMAR") != "0",
 		Debug:          os.Getenv("LOGITECNO_DEBUG") == "1",
 		TempoConfirmar: 0,
 		Path:           envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
@@ -89,9 +88,7 @@ func loadConfig() Config {
 				cfg.SemPrompt = true
 			}
 		case "CONFIRMAR":
-			if valor == "1" {
-				cfg.Confirmar = true
-			}
+			cfg.Confirmar = valor != "0"
 		case "TEMPO_CONFIRMA":
 			if n, err := strconv.Atoi(valor); err == nil && n >= 0 {
 				cfg.TempoConfirmar = n
@@ -122,15 +119,16 @@ func proximoID(atual string) (string, error) {
 	return saida, nil
 }
 
-// gravarIDMSCM troca APENAS a linha ID_MSCM. LOTE nunca e tocado.
-func gravarIDMSCM(caminho, novoID string) error {
+// gravarChave troca APENAS a linha da chave indicada.
+// Preserva comentarios, ordem e todas as outras chaves.
+func gravarChave(caminho, chave, valor string) error {
 	b, err := os.ReadFile(caminho)
 	if err != nil {
 		return err
 	}
 
 	linhas := strings.Split(string(b), "\n")
-	alteradas := 0
+	achou := false
 
 	for i, l := range linhas {
 		limpa := strings.TrimSpace(l)
@@ -141,14 +139,14 @@ func gravarIDMSCM(caminho, novoID string) error {
 		if !ok {
 			continue
 		}
-		if strings.TrimSpace(k) == "ID_MSCM" {
-			linhas[i] = "ID_MSCM=" + novoID
-			alteradas++
+		if strings.TrimSpace(k) == chave {
+			linhas[i] = chave + "=" + valor
+			achou = true
 		}
 	}
 
-	if alteradas == 0 {
-		linhas = append(linhas, "ID_MSCM="+novoID)
+	if !achou {
+		linhas = append(linhas, chave+"="+valor)
 	}
 
 	return gravarAtomico(caminho, []byte(strings.Join(linhas, "\n")))

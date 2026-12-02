@@ -320,22 +320,17 @@ insmod search_label
 
 menuentry "LogiTecno Inventory" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=ttyS0 console=tty0 loglevel=7
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3
     initrd /boot/initrd.img
 }
 
-menuentry "LogiTecno Inventory (BIOS antigo, sem framebuffer)" {
+menuentry "LogiTecno Inventory (diagnostico)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=ttyS0 console=tty0 loglevel=7 nomodeset vga=792
-    initrd /boot/initrd.img
-}
-
-menuentry "LogiTecno Inventory (serial, sem video)" {
-    search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=ttyS0 loglevel=7
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7
     initrd /boot/initrd.img
 }
 EOF
+
 ok "GRUB instalado"
 
 sync
