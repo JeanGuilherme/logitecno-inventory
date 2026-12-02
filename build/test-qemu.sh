@@ -20,6 +20,8 @@ ARGS=(
   -device qemu-xhci
   -drive "file=$IMG,format=raw,if=none,id=stick"
   -device usb-storage,drive=stick
+  -netdev user,id=net0
+  -device e1000,netdev=net0
   -no-reboot
 )
 

@@ -17,7 +17,8 @@ type resultado struct {
 	errProx   error
 	gravaErr  error
 	duplicado bool
-	webhookOK bool
+	rede      NetStatus
+	enviado   bool
 }
 
 func main() {
@@ -26,14 +27,13 @@ func main() {
 	limparTela()
 	printCabecalho(cfg)
 
-	// 1. Coleta silenciosa.
+	// Estado da rede coletado ja, para ir dentro do registro.
 	inv := collectInventory()
 	inv.Lote = cfg.Lote
+	inv.Network = estadoRedeStatus()
 
-	// 2. Mostra o hardware ANTES de pedir qualquer ID.
 	printHardware(inv)
 
-	// 3. IDs, com sugestao do config.
 	inv.IDMSCM = pedirIDMSCM(cfg)
 	inv.IDFornecedor = pedirIDFornecedor(cfg)
 
@@ -44,26 +44,43 @@ func main() {
 		inv.Errors = append(inv.Errors, "id_mscm nao informado")
 	}
 
-	// 4. Persiste o fornecedor para virar sugestao na proxima maquina.
 	if inv.IDFornecedor != "" && inv.IDFornecedor != cfg.IDFornecedor {
 		if err := gravarChave(cfg.Path, "ID_FORNECEDOR", inv.IDFornecedor); err != nil {
-			printWarn("nao atualizou ID_FORNECEDOR no config: " + err.Error())
+			printWarn("nao atualizou ID_FORNECEDOR: " + err.Error())
 		}
 	}
 
-	// 5. Reserva o numero ANTES de gravar o registro.
+	// Reserva o numero ANTES de gravar: perder um numero e inofensivo,
+	// duplicar um ID quebra a rastreabilidade do lote.
 	proximo, errProx := reservarProximoID(cfg, inv.IDMSCM)
 
 	duplicado := idJaUsado(inv.IDMSCM)
 	gravaErr := queueAppend(inv)
 
-	sent := false
-	if !cfg.ForceOffline && cfg.WebhookURL != "" {
-		inv.Network = checkNetwork(cfg.WebhookURL)
-		if inv.Network.Online {
-			if err := sendInventory(inv, cfg.WebhookURL); err == nil {
-				sent = true
-			}
+	// Webhook: best-effort e depois da gravacao local. O pendrive e a
+	// fonte da verdade; a rede e conveniencia.
+	rede := inv.Network
+	enviado := false
+
+	switch {
+	case cfg.ForceOffline:
+		rede.Reason = "OFFLINE=1 no config.env"
+	case cfg.WebhookURL == "":
+		rede.Reason = "WEBHOOK_URL vazio no config.env"
+	case gravaErr != nil:
+		rede.Reason = "gravacao local falhou; envio abortado"
+	default:
+		fmt.Printf("\n  %sEnviando ao webhook...%s", cGray, cReset)
+		os.Stdout.Sync()
+		resultadoEnvio := enviarWebhook(inv, cfg)
+		enviado = resultadoEnvio.Online
+		rede = resultadoEnvio
+		if enviado {
+			fmt.Printf("\r  %sOK%s  Webhook enviado (HTTP %d, %dms)\n",
+				cGreen, cReset, rede.HTTPStatus, rede.DurationMs)
+		} else {
+			fmt.Printf("\r  %s!!%s  Webhook nao enviado: %s\n",
+				cYellow, cReset, rede.Reason)
 		}
 	}
 
@@ -73,16 +90,15 @@ func main() {
 		printInfo("debug: " + p)
 	}
 
-	// 6. Resumo final.
 	printResumo(inv, cfg, resultado{
 		proximo:   proximo,
 		errProx:   errProx,
 		gravaErr:  gravaErr,
 		duplicado: duplicado,
-		webhookOK: sent,
+		rede:      rede,
+		enviado:   enviado,
 	})
 
-	// 7. Trava aqui ate o Enter.
 	if cfg.Confirmar {
 		esperarEnterFinal(cfg)
 	}

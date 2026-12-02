@@ -197,9 +197,32 @@ modprobe_list=""
 for m in dmi-sysfs; do copia_modulo "$m"; done
 
 # --- rede (opcional) ---
-for m in e1000 e1000e igb r8169 tg3 alx ixgbe virtio_net; do
+# --- rede (necessaria para o webhook) ---
+for m in mii libphy mdio_devres realtek \
+         e1000 e1000e igb ixgbe r8169 tg3 alx \
+         virtio_net net_failover failover; do
   copia_modulo "$m"
 done
+
+# Firmware da r8169: alguns chips nao sobem link sem ele.
+if [ -d /lib/firmware/rtl_nic ]; then
+  mkdir -p "$IR/lib/firmware"
+  cp -a /lib/firmware/rtl_nic "$IR/lib/firmware/" 2>/dev/null || true
+  ok "firmware: rtl_nic"
+fi
+
+# CA bundle: sem /etc/ssl/certs o TLS do Go rejeita qualquer HTTPS.
+CA=""
+for c in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt; do
+  [ -f "$c" ] && CA="$c" && break
+done
+if [ -n "$CA" ]; then
+  mkdir -p "$IR/etc/ssl/certs"
+  cp "$CA" "$IR/etc/ssl/certs/ca-certificates.crt"
+  ok "CA: $(du -h "$IR/etc/ssl/certs/ca-certificates.crt" | cut -f1)"
+else
+  warn "CA bundle ausente — HTTPS vai falhar. apt install ca-certificates"
+fi
 
 for f in modules.builtin modules.builtin.modinfo modules.order; do
   [ -f "$MODDIR/$f" ] && cp "$MODDIR/$f" "$KROOT/$f" 2>/dev/null || true

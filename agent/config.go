@@ -10,16 +10,19 @@ import (
 )
 
 type Config struct {
-	WebhookURL     string
-	Lote           string
-	IDMSCM         string
-	IDFornecedor   string
-	ForceOffline   bool
-	SemPrompt      bool
-	Confirmar      bool
-	TempoConfirmar int // 0 = espera infinita
-	Debug          bool
-	Path           string
+	WebhookURL      string
+	WebhookToken    string
+	WebhookTimeout  int
+	WebhookInsecure bool
+	Lote            string
+	IDMSCM          string
+	IDFornecedor    string
+	ForceOffline    bool
+	SemPrompt       bool
+	Confirmar       bool
+	TempoConfirmar  int // 0 = espera infinita
+	Debug           bool
+	Path            string
 }
 
 func envOr(key, def string) string {
@@ -32,6 +35,8 @@ func envOr(key, def string) string {
 func loadConfig() Config {
 	cfg := Config{
 		WebhookURL:     os.Getenv("LOGITECNO_WEBHOOK_URL"),
+		WebhookToken:   os.Getenv("LOGITECNO_WEBHOOK_TOKEN"),
+		WebhookTimeout: 12,
 		Lote:           os.Getenv("LOGITECNO_LOTE"),
 		IDMSCM:         os.Getenv("LOGITECNO_ID_MSCM"),
 		IDFornecedor:   os.Getenv("LOGITECNO_ID_FORNECEDOR"),
@@ -75,14 +80,22 @@ func loadConfig() Config {
 			if cfg.WebhookURL == "" {
 				cfg.WebhookURL = valor
 			}
+		case "WEBHOOK_TOKEN":
+			if cfg.WebhookToken == "" {
+				cfg.WebhookToken = valor
+			}
+		case "WEBHOOK_TIMEOUT":
+			if n, err := strconv.Atoi(valor); err == nil && n > 0 {
+				cfg.WebhookTimeout = n
+			}
+		case "WEBHOOK_INSECURE":
+			cfg.WebhookInsecure = valor == "1"
 		case "ID_FORNECEDOR":
 			if cfg.IDFornecedor == "" {
 				cfg.IDFornecedor = valor
 			}
 		case "OFFLINE":
-			if valor == "1" {
-				cfg.ForceOffline = true
-			}
+			cfg.ForceOffline = valor == "1"
 		case "SEM_PROMPT":
 			if valor == "1" {
 				cfg.SemPrompt = true
@@ -102,7 +115,6 @@ func loadConfig() Config {
 	return cfg
 }
 
-// proximoID incrementa preservando o zero-padding: "000600" -> "000601".
 func proximoID(atual string) (string, error) {
 	s := strings.TrimSpace(atual)
 	if s == "" {
@@ -119,8 +131,6 @@ func proximoID(atual string) (string, error) {
 	return saida, nil
 }
 
-// gravarChave troca APENAS a linha da chave indicada.
-// Preserva comentarios, ordem e todas as outras chaves.
 func gravarChave(caminho, chave, valor string) error {
 	b, err := os.ReadFile(caminho)
 	if err != nil {
@@ -152,7 +162,6 @@ func gravarChave(caminho, chave, valor string) error {
 	return gravarAtomico(caminho, []byte(strings.Join(linhas, "\n")))
 }
 
-// gravarAtomico evita config.env truncado se faltar energia no meio.
 func gravarAtomico(caminho string, dados []byte) error {
 	dir := filepath.Dir(caminho)
 

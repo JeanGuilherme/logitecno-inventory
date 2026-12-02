@@ -102,8 +102,11 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 	campo("LOTE", inv.Lote)
 	campo("ID MSCM", inv.IDMSCM)
 	campo("FORNECEDOR", inv.IDFornecedor)
-	campo("MODELO", inv.Model)
 	campo("SERIAL", inv.Serial)
+	campo("MODELO", inv.Model)
+	campo("PROCES.", truncar(inv.CPU, 44))
+	campo("MEMORIA", formatarBytes(inv.RAMBytes))
+
 
 	fmt.Printf("%s%s%s\n", cGray, traco, cReset)
 
@@ -120,16 +123,22 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 		fmt.Printf("  %s!!%s  Proximo ID NAO atualizado: %s\n", cYellow, cReset, r.errProx.Error())
 	}
 
-	if r.webhookOK {
-		fmt.Printf("  %sOK%s  Enviado ao webhook\n", cGreen, cReset)
-	} else if !cfg.ForceOffline && cfg.WebhookURL != "" {
-		fmt.Printf("  %s--%s  Webhook nao enviado (dado salvo local)\n", cGray, cReset)
+	// Rede: mostra o motivo sempre, nunca so "sem rede".
+	if r.enviado {
+		fmt.Printf("  %sOK%s  Webhook enviado (HTTP %d, %dms, %d tentativa(s))\n",
+			cGreen, cReset, r.rede.HTTPStatus, r.rede.DurationMs, r.rede.Attempts)
+	} else {
+		fmt.Printf("  %s!!%s  Webhook nao enviado: %s\n", cYellow, cReset, r.rede.Reason)
+		if r.rede.IP != "" {
+			fmt.Printf("  %s--%s  Rede: %s %s gw %s dns %s\n", cGray, cReset,
+				r.rede.Interface, r.rede.IP,
+				valorOuTraco(r.rede.Gateway), valorOuTraco(r.rede.DNS))
+		}
 	}
 
 	if r.duplicado {
 		fmt.Printf("%s%s%s\n", cRed, linha, cReset)
 		fmt.Printf("  %s!!  ID %s JA EXISTE no arquivo.%s\n", cRed, inv.IDMSCM, cReset)
-		fmt.Printf("  %s    Confira se e a mesma maquina ou erro de digitacao.%s\n", cRed, cReset)
 	}
 
 	if len(inv.Errors) > 0 {
@@ -140,6 +149,13 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 	}
 
 	fmt.Printf("%s%s%s\n", cGreen, linha, cReset)
+}
+
+func valorOuTraco(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 func printOk(msg string)   { fmt.Printf("  %sOK%s  %s\n", cGreen, cReset, msg) }

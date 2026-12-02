@@ -12,8 +12,6 @@ mount -t proc     proc     /proc 2>/dev/null
 mount -t sysfs    sysfs    /sys  2>/dev/null
 mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
 
-# PRIMEIRA acao: calar o kernel no console. Sem isto, cada modprobe
-# imprime mensagem na tela e o operador ve boot em vez do resumo.
 dmesg -n 1 2>/dev/null
 echo 1 > /proc/sys/kernel/printk 2>/dev/null
 
@@ -50,9 +48,7 @@ if [ -c /dev/tty0 ] && [ -e /dev/fb0 ]; then
   dmesg -n 1 2>/dev/null
   echo 1 > /proc/sys/kernel/printk 2>/dev/null
   printf '\033[2J\033[H' 2>/dev/null
-  CONSOLE_OK=1
 else
-  CONSOLE_OK=0
   [ -c /dev/ttyS0 ] && exec </dev/ttyS0 >/dev/ttyS0 2>&1
 fi
 
@@ -70,6 +66,73 @@ for m in nls_cp437 nls_iso8859-1 nls_utf8 fat vfat \
 done
 
 modprobe -q dmi-sysfs 2>/dev/null
+
+# ============================================================
+# REDE — busybox nao tem NetworkManager. Carregar o driver cria
+# eth0 DOWN e sem IP: sem DHCP explicito, nada de rede existe.
+# ============================================================
+for m in mii libphy mdio_devres \
+         e1000 e1000e igb ixgbe r8169 tg3 alx \
+         virtio_net net_failover failover; do
+  modprobe -q "$m" 2>/dev/null
+done
+
+NETIF=""
+i=0
+while [ "$i" -lt 15 ]; do
+  for f in /sys/class/net/*; do
+    n="${f##*/}"
+    [ "$n" = "lo" ] && continue
+    [ -e "$f/device" ] || continue
+    NETIF="$n"
+    break
+  done
+  [ -n "$NETIF" ] && break
+  sleep 1
+  i=$((i + 1))
+done
+
+if [ -n "$NETIF" ]; then
+  mkdir -p /etc
+  ifconfig "$NETIF" up 2>/dev/null
+
+  cat > /tmp/dhcp.sh <<'EOS'
+#!/bin/busybox sh
+case "$1" in
+  deconfig)
+    ifconfig "$interface" 0.0.0.0 2>/dev/null
+    ;;
+  bound|renew)
+    ifconfig "$interface" "$ip" netmask "$subnet" 2>/dev/null
+    if [ -n "$router" ]; then
+      route del default 2>/dev/null
+      for r in $router; do
+        route add default gw "$r" 2>/dev/null && break
+      done
+    fi
+    : > /etc/resolv.conf
+    for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
+    ;;
+esac
+EOS
+  chmod 755 /tmp/dhcp.sh
+
+  udhcpc -i "$NETIF" -s /tmp/dhcp.sh -n -q -t 6 -T 3 >/dev/null 2>&1
+
+  NETIP="$(ifconfig "$NETIF" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')"
+  [ -z "$NETIP" ] && NETIP="$(ifconfig "$NETIF" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p')"
+  LOG "rede: if=$NETIF ip=${NETIP:-NENHUM} dns=$(tr '\n' ' ' < /etc/resolv.conf 2>/dev/null)"
+
+  hwclock -s 2>/dev/null || hwclock -l -s 2>/dev/null
+  ANO="$(date +%Y 2>/dev/null)"
+  if [ -n "$NETIP" ] && [ -n "$ANO" ] && [ "$ANO" -lt 2025 ]; then
+    ntpd -q -n -p pool.ntp.org >/dev/null 2>&1
+    LOG "ntp: sincronizou, agora $(date 2>/dev/null)"
+  fi
+  LOG "relogio: $(date 2>/dev/null)"
+else
+  LOG "rede: nenhuma interface fisica encontrada"
+fi
 
 i=0
 while [ "$i" -lt 20 ]; do
@@ -129,12 +192,16 @@ cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
 {
   cat "$LOGF"
   echo ""
+  echo "--- rede ---"
+  ifconfig -a 2>/dev/null
+  echo "--- rotas ---"
+  cat /proc/net/route
+  echo "--- resolv.conf ---"
+  cat /etc/resolv.conf 2>/dev/null
   echo "--- fb/vt ---"
   ls -l /dev/fb* /dev/tty0 /dev/console 2>/dev/null
   echo "--- drm no dmesg ---"
-  dmesg 2>/dev/null | grep -iE 'simpledrm|efifb|vesafb|drm|fb0|Console: switching' | tail -30
-  echo "--- filesystems ---"
-  cat /proc/filesystems
+  dmesg 2>/dev/null | grep -iE 'simpledrm|efifb|drm|fb0' | tail -20
   echo "--- modulos ---"
   lsmod
 } > "$MNT/coletas/boot.log" 2>/dev/null
