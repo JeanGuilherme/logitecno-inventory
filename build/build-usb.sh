@@ -110,13 +110,17 @@ chmod 755 "$IR/agent/collect"
 # Copia apenas os subsistemas necessarios — nao o /lib/modules inteiro.
 KROOT="$IR/lib/modules/$KREL"
 mkdir -p "$KROOT"
-for sub in drivers/usb drivers/scsi drivers/ata drivers/block drivers/nvme \
-           fs/fat fs/vfat fs/nls fs/isofat kernel/lib; do
+for sub in drivers/usb drivers/scsi drivers/ata drivers/block \
+           drivers/nvme drivers/virtio fs/fat fs/vfat fs/nls lib; do
   [ -d "$MODDIR/kernel/$sub" ] && mkdir -p "$KROOT/kernel/$sub" && \
     cp -a "$MODDIR/kernel/$sub/." "$KROOT/kernel/$sub/" 2>/dev/null || true
 done
 
 depmod -b "$IR" "$KREL" 2>/dev/null || warn "depmod falhou — modprobe pode nao resolver deps"
+
+MODCOUNT=$(find "$KROOT" -name '*.ko*' | wc -l)
+[[ "$MODCOUNT" -gt 50 ]] || die "apenas $MODCOUNT modulos copiados — copia de modulos quebrou"
+ok "modulos: $MODCOUNT arquivos"
 
 ( cd "$IR" && find . -print0 | cpio --null -o -H newc --quiet | gzip -9 ) > "$WORK/initrd.img"
 ok "initramfs: $(du -h "$WORK/initrd.img" | cut -f1)"

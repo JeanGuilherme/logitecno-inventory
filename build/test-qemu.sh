@@ -10,7 +10,9 @@ MODE="${1:-bios}"
 
 ARGS=(
   -m 2048
-  -drive "file=$IMG,format=raw,if=virtio"
+  -device qemu-xhci
+  -drive "file=$IMG,format=raw,if=none,id=stick"
+  -device usb-storage,drive=stick
   -serial stdio
   -display none
   -no-reboot

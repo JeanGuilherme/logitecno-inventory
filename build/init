@@ -5,57 +5,82 @@
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 /bin/busybox --install -s /bin 2>/dev/null
 
-mount -t proc     proc     /proc   2>/dev/null
-mount -t sysfs    sysfs    /sys    2>/dev/null
-mount -t devtmpfs devtmpfs /dev    2>/dev/null || mount -t tmpfs tmpfs /dev
+# busybox instala os applets em /bin. Garante os aliases em /sbin tambem,
+# senao qualquer chamada absoluta a /sbin/modprobe falha em silencio.
+ln -sf /bin/busybox /sbin/modprobe 2>/dev/null
+ln -sf /bin/busybox /sbin/insmod   2>/dev/null
+ln -sf /bin/busybox /sbin/lsmod    2>/dev/null
 
-KREL="$(cat /proc/sys/kernel/osrelease)"
-echo "LogiTecno Inventory — kernel $KREL"
+mount -t proc     proc     /proc 2>/dev/null
+mount -t sysfs    sysfs    /sys  2>/dev/null
+mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
 
-# Modulos: armazenamento USB, SATA, NVMe e FAT.
-for m in vfat fat nls_cp437 nls_iso8859-1 nls_utf8 \
-         usb-common usbcore xhci-hcd xhci-pci ehci-pci ohci-pci uhci-hcd \
-         usb-storage uas scsi_mod sd_mod \
-         libata ahci libahci nvme nvme-core; do
-  /sbin/modprobe -q "$m" 2>/dev/null
+echo ""
+echo "== LogiTecno Inventory =="
+echo "kernel: $(cat /proc/sys/kernel/osrelease 2>/dev/null)"
+echo ""
+
+# Ordem importa: core primeiro, transporte depois, driver de bloco por ultimo.
+for m in nls_cp437 nls_iso8859-1 nls_utf8 fat vfat \
+         usbcore xhci-hcd xhci-pci ehci-pci ohci-pci uhci-hcd \
+         scsi_mod sd_mod usb-storage uas \
+         libata libahci ahci \
+         nvme-core nvme \
+         virtio virtio_ring virtio_pci virtio_blk; do
+  modprobe -q "$m" 2>/dev/null
 done
 
-# Espera ate 25s pelos dispositivos de bloco.
+# Espera ate 20s por qualquer dispositivo de bloco.
 i=0
-while [ "$i" -lt 25 ]; do
-  set -- /dev/sd? /dev/nvme?n? /dev/vd?
+while [ "$i" -lt 20 ]; do
+  set -- /dev/sd? /dev/vd? /dev/nvme?n? /dev/sd?[0-9] /dev/vd?[0-9]
   [ -e "$1" ] && break
   sleep 1
   i=$((i + 1))
 done
 
+echo "Dispositivos de bloco encontrados:"
+ls -1 /dev/sd* /dev/vd* /dev/nvme* 2>/dev/null || echo "  (nenhum)"
+echo ""
+
 MNT=/mnt
 mkdir -p "$MNT"
 
 BOOTPART=""
-for d in /dev/sd?[0-9] /dev/sd?[0-9][0-9] /dev/nvme?n?p[0-9] /dev/vd?[0-9]; do
+for d in /dev/vd?[0-9] /dev/sd?[0-9] /dev/sd?[0-9][0-9] /dev/nvme?n?p[0-9]; do
   [ -b "$d" ] || continue
+  echo "tentando $d ..."
   if mount -t vfat -o rw,utf8,umask=000 "$d" "$MNT" 2>/dev/null; then
     if [ -x "$MNT/agent/collect" ]; then
+      echo "  OK — $d tem /agent/collect"
       BOOTPART="$d"
       break
     fi
-    umount "$MNT"
+    echo "  montou, mas sem /agent/collect. Conteudo: $(ls -A "$MNT" 2>/dev/null | tr '\n' ' ')"
+    umount "$MNT" 2>/dev/null
+  else
+    echo "  falhou ao montar (nao e FAT, ou driver ausente)"
   fi
 done
 
 if [ -z "$BOOTPART" ]; then
   echo ""
-  echo "ERRO: particao LOGITECNO com /agent/collect nao encontrada."
-  echo "Verifique se o pendrive esta no formato correto (rode build-usb.sh)."
+  echo "ERRO: nenhuma particao FAT com /agent/collect foi encontrada."
+  echo "Se a lista acima esta vazia, faltam drivers no initramfs."
+  echo "Se ha dispositivos mas nenhum montou, a imagem foi gerada errada."
   echo ""
-  echo "Desligando em 60s..."
-  sleep 60
+  echo "Desligando em 45s..."
+  sleep 45
   poweroff -f
 fi
 
-# Nome do disco de boot: o agente ignora esse disco no inventario.
-BOOTDISK="$(basename "$BOOTPART" | sed 's/[0-9]*$//')"
+# Nome do disco (sem numero de particao) para o agente ignorar no inventario.
+BOOTDISK="$(basename "$BOOTPART")"
+case "$BOOTDISK" in
+  nvme*n*p*) BOOTDISK="$(echo "$BOOTDISK" | sed 's/p[0-9]*$//')" ;;
+  *)         BOOTDISK="$(echo "$BOOTDISK" | sed 's/[0-9]*$//')" ;;
+esac
+
 export LOGITECNO_BOOT_DISK="$BOOTDISK"
 export LOGITECNO_BOOT_PART="$BOOTPART"
 export LOGITECNO_QUEUE_PATH="$MNT/coletas/queue.jsonl"
@@ -77,5 +102,4 @@ sleep 2
 sync
 poweroff -f
 
-# nunca chega aqui
 while true; do sleep 3600; done
