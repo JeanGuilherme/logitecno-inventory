@@ -10,25 +10,27 @@ mount -t proc     proc     /proc 2>/dev/null
 mount -t sysfs    sysfs    /sys  2>/dev/null
 mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
 
-# --- Console grafico -------------------------------------------------
-# Em UEFI nao existe modo texto VGA. Sem framebuffer + fbcon, tty0 fica mudo
-# e so aparecem as mensagens do proprio kernel. Ordem importa.
-for m in drm drm_kms_helper simpledrm efifb vesafb fbcon; do
+# --- Video: simpledrm cria o framebuffer em UEFI; fbcon desenha nele ---
+for m in drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem simpledrm fbcon; do
   modprobe -q "$m" 2>/dev/null
 done
 
-# --- Teclado ---------------------------------------------------------
+# --- Teclado ---
 for m in usbcore xhci-hcd ehci-pci uhci-hcd ohci-pci usbhid hid hid-generic \
          i8042 serio atkbd; do
   modprobe -q "$m" 2>/dev/null
 done
 
-echo ""
-echo "== LogiTecno Inventory =="
-echo "kernel: $(cat /proc/sys/kernel/osrelease 2>/dev/null)"
-echo ""
+# CRITICO: /dev/console e o ULTIMO console= da cmdline. Sem este redirect,
+# stdin/stdout ficam na serial e a tela fica muda mesmo com fbcon funcionando.
+if [ -c /dev/tty0 ]; then
+  exec </dev/tty0 >/dev/tty0 2>&1
+  CONSOLE_OK=1
+else
+  CONSOLE_OK=0
+fi
 
-# --- Armazenamento ---------------------------------------------------
+# --- Armazenamento ---
 for m in nls_cp437 nls_iso8859-1 nls_utf8 fat vfat \
          scsi_mod sd_mod usb-storage uas libata libahci ahci \
          nvme-core nvme virtio virtio_ring virtio_pci virtio_blk; do
@@ -45,14 +47,18 @@ while [ "$i" -lt 20 ]; do
   i=$((i + 1))
 done
 
-echo "Console:  $(ls /dev/fb* 2>/dev/null | tr '\n' ' ')"
-echo "Teclado:  $(ls /dev/input/event* 2>/dev/null | wc -l) dispositivo(s)"
+echo ""
+echo "== LogiTecno Inventory =="
+echo "kernel:  $(cat /proc/sys/kernel/osrelease 2>/dev/null)"
+echo "tty0:    $([ "$CONSOLE_OK" = 1 ] && echo OK || echo AUSENTE)"
+echo "fb:      $(ls /dev/fb* 2>/dev/null | tr '\n' ' ')"
+echo "teclado: $(ls /dev/input/event* 2>/dev/null | wc -l) dispositivo(s)"
 if grep -qw vfat /proc/filesystems 2>/dev/null; then
-  echo "vfat:     OK"
+  echo "vfat:    OK"
 else
-  echo "vfat:     AUSENTE"
+  echo "vfat:    AUSENTE"
 fi
-echo "Blocos:   $(ls -1 /dev/sd? /dev/vd? /dev/nvme?n? 2>/dev/null | tr '\n' ' ')"
+echo "blocos:  $(ls -1 /dev/sd? /dev/vd? /dev/nvme?n? 2>/dev/null | tr '\n' ' ')"
 echo ""
 
 MNT=/mnt
@@ -90,14 +96,13 @@ export LOGITECNO_CONFIG="$MNT/config.env"
 
 mkdir -p "$MNT/coletas"
 
-# Log de diagnostico: se a tela falhar de novo, o log do pendrive mostra tudo.
-dmesg 2>/dev/null | tail -120 > "$MNT/coletas/boot.log"
+dmesg 2>/dev/null | tail -150 > "$MNT/coletas/boot.log"
 echo "--- filesystems ---" >> "$MNT/coletas/boot.log"
 cat /proc/filesystems >> "$MNT/coletas/boot.log" 2>/dev/null
-echo "--- modulos ---" >> "$MNT/coletas/boot.log"
+echo "--- fb/vt ---" >> "$MNT/coletas/boot.log"
+ls -l /dev/fb* /dev/tty0 2>/dev/null >> "$MNT/coletas/boot.log"
 lsmod >> "$MNT/coletas/boot.log" 2>/dev/null
 
-# Remove o clear: ele apagava as mensagens de diagnostico acima.
 ( "$MNT/agent/collect" 2>&1; echo "EXIT:$?" ) | tee "$MNT/coletas/ultima-sessao.log"
 
 sync
@@ -105,7 +110,7 @@ umount "$MNT" 2>/dev/null
 sync
 
 echo ""
-echo "Coleta finalizada."
+echo "Sessao encerrada."
 sleep 2
 poweroff -f
 

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 const (
@@ -149,4 +150,58 @@ func inventoryJSON(inv Inventory) string {
 		return "{}"
 	}
 	return string(out)
+}
+
+// printConfirmacao e o ultimo bloco da tela. Fica visivel ate o Enter.
+func printConfirmacao(inv Inventory, cfg Config) {
+	const larg = 62
+
+	fmt.Printf("\n%s%s", cYellow, cBold)
+	fmt.Println(strings.Repeat("=", larg))
+	fmt.Println("  CONFIRME OS DADOS COM A PLANILHA DO CLIENTE")
+	fmt.Println(strings.Repeat("=", larg))
+	fmt.Printf("%s", cReset)
+
+	campo := func(rotulo, valor string) {
+		if valor == "" {
+			valor = "-"
+		}
+		fmt.Printf("  %s%-10s%s %s\n", cWhite, rotulo, cReset, valor)
+	}
+
+	campo("LOTE", inv.Lote)
+	campo("ID MSCM", inv.IDMSCM)
+	campo("MODELO", inv.Model)
+	campo("PROCES.", truncar(inv.CPU, 44))
+	campo("MEMORIA", formatarBytes(inv.RAMBytes))
+	campo("SERIAL", inv.Serial)
+
+	if len(inv.Disks) == 0 {
+		campo("HD", "NAO DETECTADO")
+	} else {
+		d := inv.Disks[0]
+		modelo := d.Model
+		if modelo == "" {
+			modelo = "sem modelo"
+		}
+		campo("HD", fmt.Sprintf("%s %s [%s] %s",
+			d.Type, formatarBytes(d.SizeBytes), d.Name, truncar(modelo, 22)))
+		for i, extra := range inv.Disks[1:] {
+			if i >= 2 {
+				break
+			}
+			campo("", fmt.Sprintf("%s %s [%s]", extra.Type,
+				formatarBytes(extra.SizeBytes), extra.Name))
+		}
+	}
+
+	fmt.Printf("%s%s%s\n", cYellow, strings.Repeat("-", larg), cReset)
+	fmt.Printf("  %sSe estiver diferente do cliente, ANOTE antes de continuar.%s\n", cYellow, cReset)
+	fmt.Printf("  %sPressione %sENTER%s%s para desligar.%s\n",
+		cGreen, cBold, cReset, cGreen, cReset)
+	if cfg.TempoConfirmar > 0 {
+		fmt.Printf("  %s(sem confirmacao, desliga em %d min)%s\n",
+			cGray, cfg.TempoConfirmar/60, cReset)
+	}
+	fmt.Printf("%s%s%s\n", cYellow, strings.Repeat("=", larg), cReset)
 }

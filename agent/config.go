@@ -9,17 +9,16 @@ import (
 	"strings"
 )
 
-// Config reune tudo que vem do config.env do pendrive.
-// LOTE identifica a OPERACAO (fixo no pendrive).
-// IDMSCM identifica a MAQUINA individual (incrementado a cada coleta).
 type Config struct {
-	WebhookURL   string
-	Lote         string
-	IDMSCM       string
-	IDFornecedor string
-	ForceOffline bool
-	SemPrompt    bool
-	Path         string
+	WebhookURL     string
+	Lote           string
+	IDMSCM         string
+	IDFornecedor   string
+	ForceOffline   bool
+	SemPrompt      bool
+	Confirmar      bool
+	TempoConfirmar int
+	Path           string
 }
 
 func envOr(key, def string) string {
@@ -29,17 +28,23 @@ func envOr(key, def string) string {
 	return def
 }
 
-// loadConfig le o config.env. Formato KEY=VALUE, uma por linha.
-// Aceita "ID_MSCM = \"000600\"" com espacos e aspas.
 func loadConfig() Config {
 	cfg := Config{
-		WebhookURL:   os.Getenv("LOGITECNO_WEBHOOK_URL"),
-		Lote:         os.Getenv("LOGITECNO_LOTE"),
-		IDMSCM:       os.Getenv("LOGITECNO_ID_MSCM"),
-		IDFornecedor: os.Getenv("LOGITECNO_ID_FORNECEDOR"),
-		ForceOffline: os.Getenv("LOGITECNO_OFFLINE") == "1",
-		SemPrompt:    os.Getenv("LOGITECNO_SEM_PROMPT") == "1",
-		Path:         envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
+		WebhookURL:     os.Getenv("LOGITECNO_WEBHOOK_URL"),
+		Lote:           os.Getenv("LOGITECNO_LOTE"),
+		IDMSCM:         os.Getenv("LOGITECNO_ID_MSCM"),
+		IDFornecedor:   os.Getenv("LOGITECNO_ID_FORNECEDOR"),
+		ForceOffline:   os.Getenv("LOGITECNO_OFFLINE") == "1",
+		SemPrompt:      os.Getenv("LOGITECNO_SEM_PROMPT") == "1",
+		Confirmar:      os.Getenv("LOGITECNO_CONFIRMAR") == "1",
+		TempoConfirmar: 900,
+		Path:           envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
+	}
+
+	if v := os.Getenv("LOGITECNO_TEMPO_CONFIRMA"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.TempoConfirmar = n
+		}
 	}
 
 	f, err := os.Open(cfg.Path)
@@ -86,6 +91,14 @@ func loadConfig() Config {
 			if valor == "1" {
 				cfg.SemPrompt = true
 			}
+		case "CONFIRMAR":
+			if valor == "1" {
+				cfg.Confirmar = true
+			}
+		case "TEMPO_CONFIRMA":
+			if n, err := strconv.Atoi(valor); err == nil && n > 0 {
+				cfg.TempoConfirmar = n
+			}
 		}
 	}
 	return cfg
@@ -108,8 +121,7 @@ func proximoID(atual string) (string, error) {
 	return saida, nil
 }
 
-// gravarIDMSCM troca APENAS a linha ID_MSCM.
-// LOTE nunca e tocado: ele identifica a operacao inteira.
+// gravarIDMSCM troca APENAS a linha ID_MSCM. LOTE nunca e tocado.
 func gravarIDMSCM(caminho, novoID string) error {
 	b, err := os.ReadFile(caminho)
 	if err != nil {
@@ -141,7 +153,6 @@ func gravarIDMSCM(caminho, novoID string) error {
 	return gravarAtomico(caminho, []byte(strings.Join(linhas, "\n")))
 }
 
-// gravarAtomico evita config.env truncado se faltar energia no meio da escrita.
 func gravarAtomico(caminho string, dados []byte) error {
 	dir := filepath.Dir(caminho)
 

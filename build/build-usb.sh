@@ -189,6 +189,8 @@ for m in fat vfat nls_cp437 nls_iso8859-1 nls_utf8 \
          scsi_mod sd_mod usb-storage uas libata libahci ahci \
          nvme-core nvme virtio virtio_ring virtio_pci virtio_blk \
          usbhid hid hid-generic i8042 serio atkbd \
+         drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem simpledrm \
+         fb fbcon softcursor bitblit font \
          drm drm_kms_helper simpledrm efifb vesafb fbcon dmi-sysfs; do
   copia_modulo "$m"
 done
@@ -305,7 +307,7 @@ grub-install --target=i386-pc \
 [[ -f "$MNT/EFI/BOOT/BOOTX64.EFI" ]] || die "BOOTX64.EFI nao foi gerado"
 
 cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
-set timeout=3
+set timeout=5
 set default=0
 
 insmod all_video
@@ -314,13 +316,13 @@ insmod search_label
 
 menuentry "LogiTecno Inventory" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init nomodeset console=tty0 console=ttyS0 loglevel=4
+    linux /boot/vmlinuz rdinit=/init console=ttyS0 console=tty0 loglevel=7
     initrd /boot/initrd.img
 }
 
-menuentry "LogiTecno Inventory (diagnostico)" {
+menuentry "LogiTecno Inventory (BIOS antigo / sem framebuffer)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init nomodeset console=tty0 console=ttyS0 loglevel=7
+    linux /boot/vmlinuz rdinit=/init console=ttyS0 console=tty0 loglevel=7 nomodeset vga=792 video=vesafb:mtrr:3,ywrap
     initrd /boot/initrd.img
 }
 EOF
