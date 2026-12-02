@@ -141,10 +141,13 @@ func obterIDMSCM(cfg Config) string {
 }
 
 func contagemRegressiva(segundos int) {
-	fmt.Println()
+	if segundos <= 0 {
+		// Sem timeout: espera o Enter sem prazo.
+		lerLinha(0)
+		return
+	}
 	for i := segundos; i > 0; i-- {
 		fmt.Printf("\r  %sDesligando em %2ds...%s ", cYellow, i, cReset)
 		time.Sleep(time.Second)
 	}
-	fmt.Printf("\r  %sEncerrando coleta.%s          \n", cRed, cReset)
 }

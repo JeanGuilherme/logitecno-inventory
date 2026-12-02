@@ -329,6 +329,12 @@ menuentry "LogiTecno Inventory (BIOS antigo, sem framebuffer)" {
     linux /boot/vmlinuz rdinit=/init console=ttyS0 console=tty0 loglevel=7 nomodeset vga=792
     initrd /boot/initrd.img
 }
+
+menuentry "LogiTecno Inventory (serial, sem video)" {
+    search --no-floppy --set=root --label LOGITECNO
+    linux /boot/vmlinuz rdinit=/init console=ttyS0 loglevel=7
+    initrd /boot/initrd.img
+}
 EOF
 ok "GRUB instalado"
 

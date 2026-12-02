@@ -1,6 +1,5 @@
 #!/bin/busybox sh
 # /init — PID 1 do initramfs do LogiTecno Inventory.
-# Sem systemd, sem casper, sem squashfs.
 
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 /bin/busybox --install -s /bin 2>/dev/null
@@ -13,35 +12,67 @@ mount -t proc     proc     /proc 2>/dev/null
 mount -t sysfs    sysfs    /sys  2>/dev/null
 mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
 
+LOGF=/tmp/init.log
+: > "$LOGF"
+
+# Escreve em tres lugares ao mesmo tempo: log em memoria, tela e serial.
+# Assim o diagnostico existe mesmo quando a tela falha.
+SAY() {
+  printf '%s\n' "$*" >> "$LOGF" 2>/dev/null
+  printf '%s\n' "$*" > /dev/tty0  2>/dev/null
+  [ -c /dev/ttyS0 ] && printf '%s\n' "$*" > /dev/ttyS0 2>/dev/null
+  return 0
+}
+
+SAY ""
+SAY "============================================================"
+SAY "  LogiTecno Inventory"
+SAY "============================================================"
+SAY "kernel: $(cat /proc/sys/kernel/osrelease 2>/dev/null)"
+SAY "cmdline: $(cat /proc/cmdline 2>/dev/null)"
+
 # ============================================================
-# VIDEO — precisa vir ANTES do redirect de console.
-# simpledrm cria o framebuffer em UEFI; fbcon desenha nele.
+# VIDEO — simpledrm usa deferred probe: /dev/fb0 demora segundos.
 # ============================================================
-for m in drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem simpledrm \
-         efifb vesafb fbcon fb softcursor bitblit font; do
+for m in drm drm_kms_helper drm_shmem_helper drm_fbdev_shmem drm_ttm_helper \
+         simpledrm efifb vesafb simplefb fbcon fb softcursor bitblit font; do
   modprobe -q "$m" 2>/dev/null
 done
 
-# ============================================================
-# TECLADO
-# ============================================================
-for m in usbcore xhci-hcd ehci-pci uhci-hcd ohci-pci usbhid hid hid-generic \
-         i8042 serio atkbd; do
-  modprobe -q "$m" 2>/dev/null
+i=0
+while [ "$i" -lt 12 ]; do
+  [ -e /dev/fb0 ] && break
+  sleep 1
+  i=$((i + 1))
 done
 
+FBNAME=""
+[ -e /dev/fb0 ] && FBNAME="$(cat /sys/class/graphics/fb0/name 2>/dev/null)"
+VTNAME="$(cat /sys/class/vtconsole/vtcon*/name 2>/dev/null | tr '\n' ' ')"
+
+SAY "fb0:     $([ -e /dev/fb0 ] && echo "OK ($FBNAME)" || echo "AUSENTE apos ${i}s")"
+SAY "vtcon:   ${VTNAME:-nenhum}"
+
 # ============================================================
-# CONSOLE — /dev/console e o ULTIMO console= da cmdline.
-# Sem este redirect, stdin/stdout ficam na serial (ttyS0) e a
-# tela fica muda mesmo com fbcon funcionando. Isso tambem
-# conserta o teclado: sem ele, o prompt do ID le do ttyS0.
+# CONSOLE — so assume a tela quando o framebuffer existe de fato.
 # ============================================================
 if [ -c /dev/tty0 ] && [ -e /dev/fb0 ]; then
+  dmesg -n 1 2>/dev/null
   exec </dev/tty0 >/dev/tty0 2>&1
   CONSOLE_OK=1
 else
   CONSOLE_OK=0
+  SAY "AVISO: sem framebuffer — a tela nao vai mostrar nada."
+  SAY "       Use a entrada de diagnostico do GRUB ou a serial."
 fi
+
+# ============================================================
+# TECLADO
+# ============================================================
+for m in usbcore xhci-hcd xhci-pci ehci-pci uhci-hcd ohci-pci usbhid hid hid-generic \
+         i8042 serio atkbd; do
+  modprobe -q "$m" 2>/dev/null
+done
 
 # ============================================================
 # ARMAZENAMENTO
@@ -52,8 +83,6 @@ for m in nls_cp437 nls_iso8859-1 nls_utf8 fat vfat \
   modprobe -q "$m" 2>/dev/null
 done
 
-# dmi-sysfs expoe /sys/firmware/dmi/tables/DMI — o dmidecode le dali
-# sem depender de /dev/mem (bloqueado por CONFIG_STRICT_DEVMEM).
 modprobe -q dmi-sysfs 2>/dev/null
 
 i=0
@@ -64,24 +93,17 @@ while [ "$i" -lt 20 ]; do
   i=$((i + 1))
 done
 
-echo ""
-echo "============================================================"
-echo "  LogiTecno Inventory"
-echo "============================================================"
-echo "kernel:  $(cat /proc/sys/kernel/osrelease 2>/dev/null)"
-echo "tty0:    $([ "$CONSOLE_OK" = 1 ] && echo OK || echo AUSENTE)"
-echo "fb:      $(ls /dev/fb* 2>/dev/null | tr '\n' ' ')"
-echo "teclado: $(ls /dev/input/event* 2>/dev/null | wc -l) dispositivo(s)"
+SAY "teclado: $(ls /dev/input/event* 2>/dev/null | wc -l) dispositivo(s)"
 if grep -qw vfat /proc/filesystems 2>/dev/null; then
-  echo "vfat:    OK"
+  SAY "vfat:    OK"
 else
-  echo "vfat:    AUSENTE"
+  SAY "vfat:    AUSENTE"
 fi
-echo "blocos:  $(ls -1 /dev/sd? /dev/vd? /dev/nvme?n? 2>/dev/null | tr '\n' ' ')"
-echo ""
+SAY "blocos:  $(ls -1 /dev/sd? /dev/vd? /dev/nvme?n? 2>/dev/null | tr '\n' ' ')"
+SAY ""
 
 # ============================================================
-# PROCURA A PARTICAO DO PENDRIVE
+# PENDRIVE
 # ============================================================
 MNT=/mnt
 mkdir -p "$MNT"
@@ -99,17 +121,12 @@ for d in /dev/vd?[0-9] /dev/sd?[0-9] /dev/sd?[0-9][0-9] /dev/nvme?n?p[0-9]; do
 done
 
 if [ -z "$BOOTPART" ]; then
-  echo "ERRO: nenhuma particao FAT com /agent/collect encontrada."
-  echo ""
-  echo "Se 'blocos' acima esta vazio: faltam drivers no initramfs."
-  echo "Se ha dispositivos: a imagem foi gravada errada."
-  echo ""
-  echo "Desligando em 45s..."
+  SAY "ERRO: nenhuma particao FAT com /agent/collect encontrada."
+  SAY "Desligando em 45s..."
   sleep 45
   poweroff -f
 fi
 
-# Nome do disco (sem numero de particao) para o agente ignorar no inventario.
 BOOTDISK="$(basename "$BOOTPART")"
 case "$BOOTDISK" in
   nvme*n*p*) BOOTDISK="$(echo "$BOOTDISK" | sed 's/p[0-9]*$//')" ;;
@@ -124,35 +141,37 @@ export LOGITECNO_CONFIG="$MNT/config.env"
 mkdir -p "$MNT/coletas"
 
 # ============================================================
-# DIAGNOSTICO — se a tela falhar, isto responde sem precisar
-# de serial nem de mim. Fica no pendrive.
+# EVIDENCIA — este arquivo e o unico canal quando a tela falha.
 # ============================================================
-dmesg 2>/dev/null | tail -150 > "$MNT/coletas/boot.log"
+cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
 {
-  echo "--- tty/fb ---"
+  echo "=== boot.log ==="
+  echo "data: $(date 2>/dev/null)"
+  cat "$LOGF"
+  echo ""
+  echo "--- fb/vt ---"
   ls -l /dev/fb* /dev/tty0 /dev/console 2>/dev/null
+  for f in /sys/class/graphics/*/name; do [ -f "$f" ] && echo "$(basename $(dirname $f)): $(cat $f)"; done
+  for f in /sys/class/vtconsole/*/name; do [ -f "$f" ] && echo "vtcon: $(cat $f)"; done
+  echo ""
+  echo "--- drm/fb no dmesg ---"
+  dmesg 2>/dev/null | grep -iE 'simpledrm|efifb|vesafb|drm|fb0|Console: switching|frame buffer' | tail -40
+  echo ""
   echo "--- filesystems ---"
   cat /proc/filesystems
+  echo ""
   echo "--- modulos ---"
   lsmod
-  echo "--- cmdline ---"
-  cat /proc/cmdline
-} >> "$MNT/coletas/boot.log" 2>/dev/null
+} > "$MNT/coletas/boot.log" 2>/dev/null
 
 # ============================================================
 # AGENTE
 # ============================================================
 ( "$MNT/agent/collect" 2>&1; echo "EXIT:$?" ) | tee "$MNT/coletas/ultima-sessao.log"
-RC=$?
-
-echo ""
-echo "Sessao encerrada. Sincronizando pendrive..."
 
 sync
 sleep 1
 
-# Desmontar e obrigatorio: sem umount, o dirty bit do FAT fica
-# ligado e a proxima coleta mostra "Volume was not properly unmounted".
 i=0
 DESMONTOU=0
 while [ "$i" -lt 10 ]; do
@@ -165,10 +184,9 @@ while [ "$i" -lt 10 ]; do
 done
 
 if [ "$DESMONTOU" = 1 ]; then
-  echo "Pendrive desmontado com seguranca."
+  SAY "Pendrive desmontado com seguranca."
 else
-  echo "AVISO: nao foi possivel desmontar $MNT."
-  echo "O dirty bit do FAT pode ficar ligado."
+  SAY "AVISO: nao foi possivel desmontar $MNT."
 fi
 
 sync
