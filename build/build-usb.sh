@@ -59,8 +59,36 @@ ok "kernel: $VMLINUZ"
 [[ -f "$PROJECT_ROOT/agent/go.mod" ]] || die "agent/go.mod ausente"
 
 log "2/8" "Compilando agente estatico"
-( cd "$PROJECT_ROOT/agent" && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o "$WORK/collect" . ) \
-  || die "falha ao compilar o agente"
+
+# sudo nao herda o PATH do usuario: go em /usr/local/go/bin, /snap/bin
+# ou ~/go/bin nao aparece. Resolve o binario explicitamente.
+USER_HOME="$(getent passwd "${SUDO_USER:-$USER}" | cut -d: -f6)"
+GO_BIN="${GO_BIN:-}"
+if [[ -z "$GO_BIN" ]]; then
+  if command -v go >/dev/null 2>&1; then
+    GO_BIN="$(command -v go)"
+  else
+    for c in /usr/local/go/bin/go /usr/lib/go/bin/go /snap/bin/go \
+             "$USER_HOME/go/bin/go" "$USER_HOME/sdk/go/bin/go"; do
+      [[ -x "$c" ]] && GO_BIN="$c" && break
+    done
+  fi
+fi
+[[ -n "$GO_BIN" ]] || die "'go' nao encontrado. Rode: sudo -E env \"PATH=\$PATH\" ./build/build-usb.sh"
+ok "go: $GO_BIN"
+
+# Cache isolado: root nao deve escrever no cache do usuario
+export GOCACHE="$WORK/gocache"
+export GOMODCACHE="$WORK/gomodcache"
+
+if [[ "${SKIP_BUILD:-0}" == "1" && -x "$WORK/collect" ]]; then
+  ok "reutilizando binario existente (SKIP_BUILD=1)"
+else
+  ( cd "$PROJECT_ROOT/agent" && CGO_ENABLED=0 GOOS=linux "$GO_BIN" build \
+      -trimpath -ldflags="-s -w" -o "$WORK/collect" . ) \
+    || die "falha ao compilar o agente"
+fi
+
 file "$WORK/collect" | grep -q "statically linked" || die "binario nao e estatico"
 ok "agente: $(du -h "$WORK/collect" | cut -f1)"
 
