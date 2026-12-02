@@ -1,0 +1,15 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261202-152137.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-149-generic
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+  [1;32mOK[0m agente: 5.5M
+
+[1;36m[3/8][0m Montando initramfs (busybox + modulos + agente)
+  [1;32mOK[0m descomprimidos 518 modulos (.ko.zst -> .ko)
+
+[1;31mERRO:[0m modulo obrigatorio ausente: fat.ko
+Log completo: /home/jean/logitecno-inventory/build/logs/build-20261202-152137.log
