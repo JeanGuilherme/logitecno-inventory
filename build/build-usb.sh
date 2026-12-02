@@ -15,6 +15,11 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 WORK="$SCRIPT_DIR/work"
 OUTDIR="$PROJECT_ROOT/iso"
 IMG="$OUTDIR/logitecno-usb.img"
+LOGDIR="$SCRIPT_DIR/logs"
+mkdir -p "$LOGDIR"
+LOG="$LOGDIR/build-$(date +%Y%m%d-%H%M%S).log"
+exec > >(tee -a "$LOG") 2>&1
+echo "Log: $LOG"
 
 IMG_SIZE="${IMG_SIZE:-2G}"
 VOL_LABEL="LOGITECNO"
@@ -22,7 +27,7 @@ VOL_LABEL="LOGITECNO"
 log()  { printf '\n\033[1;36m[%s]\033[0m %s\n' "$1" "$2"; }
 ok()   { printf '  \033[1;32mOK\033[0m %s\n' "$1"; }
 warn() { printf '  \033[1;33mAVISO\033[0m %s\n' "$1"; }
-die()  { printf '\n\033[1;31mERRO:\033[0m %s\n' "$1" >&2; exit 1; }
+die()  { printf '\n\033[1;31mERRO:\033[0m %s\n' "$1" >&2; printf 'Log completo: %s\n' "${LOG:-/dev/stdout}" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "execute com sudo: sudo ./build-usb.sh"
 
