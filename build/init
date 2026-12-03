@@ -11,6 +11,17 @@ ln -sf /bin/busybox /sbin/lsmod    2>/dev/null
 mount -t proc     proc     /proc 2>/dev/null
 mount -t sysfs    sysfs    /sys  2>/dev/null
 mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
+dmesg -n 1 2>/dev/null
+echo 1 > /proc/sys/kernel/printk 2>/dev/null
+
+# Logo antes de qualquer modprobe. simpledrm e built-in no kernel do
+# host, entao /dev/fb0 normalmente ja existe neste ponto.
+splash() {
+  [ -e /dev/fb0 ] && [ -x /agent/collect ] && [ -f /logo.png ] || return 0
+  /agent/collect --splash /logo.png 2>/dev/null
+  return 0
+}
+splash
 
 dmesg -n 1 2>/dev/null
 echo 1 > /proc/sys/kernel/printk 2>/dev/null
@@ -40,15 +51,14 @@ while [ "$i" -lt 12 ]; do
   i=$((i + 1))
 done
 
+splash
+
 LOG "fb0: $([ -e /dev/fb0 ] && echo "OK ($(cat /sys/class/graphics/fb0/name 2>/dev/null))" || echo "AUSENTE apos ${i}s")"
 
 # --- CONSOLE ---
 if [ -c /dev/tty0 ] && [ -e /dev/fb0 ]; then
   dmesg -n 1 2>/dev/null
   echo 1 > /proc/sys/kernel/printk 2>/dev/null
-  if [ -x /agent/collect ] && [ -f /logo.png ]; then
-    /agent/collect --splash /logo.png 2>/dev/null
-  fi
   exec </dev/tty0 >/dev/tty0 2>&1
 else
   [ -c /dev/ttyS0 ] && exec </dev/ttyS0 >/dev/ttyS0 2>&1
@@ -213,7 +223,7 @@ cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
 } > "$MNT/coletas/boot.log" 2>/dev/null
 
 # --- AGENTE ---
-printf '\033[2J\033[H' 2>/dev/null
+#printf '\033[2J\033[H' 2>/dev/null
 ( "$MNT/agent/collect" 2>&1; echo "EXIT:$?" ) | tee "$MNT/coletas/ultima-sessao.log"
 
 sync

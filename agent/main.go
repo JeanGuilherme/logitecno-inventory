@@ -22,8 +22,6 @@ type resultado struct {
 }
 
 func main() {
-	// Modo splash: chamado pelo /init antes de tudo, inclusive antes
-	// de ler o config.env. Sai sem imprimir nada na tela.
 	if len(os.Args) >= 3 && os.Args[1] == "--splash" {
 		if err := rodarSplash(os.Args[2]); err != nil {
 			fmt.Fprintf(os.Stderr, "splash: %v\n", err)
@@ -31,17 +29,22 @@ func main() {
 		return
 	}
 
+	// Desenha o logo direto no framebuffer ANTES de qualquer escrita no
+	// console. A partir da primeira escrita em tty0 o fbcon repinta as
+	// celulas e a imagem se perde — era isso que fazia o logo piscar.
+	_ = rodarSplash("/logo.png")
+
 	cfg := loadConfig()
 
-	limparTela()
-	printCabecalho(cfg)
-
-	// Estado da rede coletado ja, para ir dentro do registro.
+	// Coleta primeiro, com o logo ainda na tela. Nao limpa nada aqui.
 	inv := collectInventory()
 	inv.Lote = cfg.Lote
 	inv.Network = estadoRedeStatus()
 
+	limparTela()
+	printCabecalho(cfg)
 	printHardware(inv)
+
 
 	// Perguntas de campo. A memoria vem primeiro porque muda a
 	// interpretacao dos dados ja coletados; a BIOS e registro.

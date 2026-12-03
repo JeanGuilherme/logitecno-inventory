@@ -339,12 +339,34 @@ grub-install --target=i386-pc \
 
 [[ -f "$MNT/EFI/BOOT/BOOTX64.EFI" ]] || die "BOOTX64.EFI nao foi gerado"
 
-# SEM 'insmod all_video': ele troca o modo do firmware e mata a saida de
-# texto do GRUB (menu invisivel, uma linha 'Graphic mode' na tela).
-cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
-set timeout=8
-set default=0
+GFX=0
+if [ -f /usr/share/grub/unicode.pf2 ]; then
+  mkdir -p "$MNT/boot/grub/fonts"
+  cp /usr/share/grub/unicode.pf2 "$MNT/boot/grub/fonts/"
+  if [ -f "$SCRIPT_DIR/logo.png" ]; then
+    cp "$SCRIPT_DIR/logo.png" "$MNT/boot/splash.png"
+  fi
+  GFX=1
+else
+  warn "unicode.pf2 ausente — menu do GRUB fica em modo texto"
+fi
 
+if [ "$GFX" = 1 ]; then
+  PREAMBLE='insmod png
+insmod gfxterm
+set gfxmode=auto
+terminal_output gfxterm
+loadfont /boot/grub/fonts/unicode.pf2
+background_image /boot/splash.png'
+else
+  PREAMBLE=''
+fi
+
+{
+  echo "set timeout=8"
+  echo "set default=0"
+  echo "$PREAMBLE"
+  cat <<'EOF'
 insmod part_msdos
 insmod fat
 insmod search_label
@@ -361,18 +383,13 @@ menuentry "LogiTecno Inventory (letra normal)" {
     initrd /boot/initrd.img
 }
 
-menuentry "LogiTecno Inventory (sem framebuffer)" {
-    search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 fbcon=font:VGA16x32
-    initrd /boot/initrd.img
-}
-
 menuentry "LogiTecno Inventory (diagnostico)" {
     search --no-floppy --set=root --label LOGITECNO
     linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7 fbcon=font:VGA8x16
     initrd /boot/initrd.img
 }
 EOF
+} > "$MNT/boot/grub/grub.cfg"
 
 ok "GRUB instalado"
 
