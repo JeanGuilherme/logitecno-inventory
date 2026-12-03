@@ -334,22 +334,34 @@ grub-install --target=i386-pc \
 # SEM 'insmod all_video': ele troca o modo do firmware e mata a saida de
 # texto do GRUB (menu invisivel, uma linha 'Graphic mode' na tela).
 cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
-set timeout=5
+set timeout=8
 set default=0
 
 insmod part_msdos
 insmod fat
 insmod search_label
 
-menuentry "LogiTecno Inventory" {
+menuentry "LogiTecno Inventory (letra grande)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 fbcon=font:TER16x32
+    initrd /boot/initrd.img
+}
+
+menuentry "LogiTecno Inventory (letra normal)" {
+    search --no-floppy --set=root --label LOGITECNO
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 fbcon=font:VGA8x16
+    initrd /boot/initrd.img
+}
+
+menuentry "LogiTecno Inventory (sem framebuffer)" {
+    search --no-floppy --set=root --label LOGITECNO
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 fbcon=font:VGA16x32
     initrd /boot/initrd.img
 }
 
 menuentry "LogiTecno Inventory (diagnostico)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7 fbcon=font:VGA8x16
     initrd /boot/initrd.img
 }
 EOF

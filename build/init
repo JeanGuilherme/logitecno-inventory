@@ -204,6 +204,10 @@ cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
   dmesg 2>/dev/null | grep -iE 'simpledrm|efifb|drm|fb0' | tail -20
   echo "--- modulos ---"
   lsmod
+  echo "--- console ---"
+  echo "fb virtual_size: $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)"
+  echo "fb bpp:          $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)"
+  echo "vtcon:           $(cat /sys/class/vtconsole/vtcon*/name 2>/dev/null | tr '\n' ' ')"
 } > "$MNT/coletas/boot.log" 2>/dev/null
 
 # --- AGENTE ---

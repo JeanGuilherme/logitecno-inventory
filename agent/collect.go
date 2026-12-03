@@ -67,6 +67,15 @@ type Inventory struct {
 
 	Network NetStatus `json:"network"`
 	Errors  []string  `json:"errors,omitempty"`
+	
+	// BIOS — senha
+	BIOSPassword     string `json:"bios_password,omitempty"`        // sim | nao | nao_sei
+	BIOSPasswordAuto string `json:"bios_password_smbios,omitempty"` // enabled/disabled/not_implemented/unknown
+	BIOSPasswordSrc  string `json:"bios_password_source,omitempty"` // operador | smbios_type24
+
+	// RAM — pente de teste
+	RAMProvisoria  bool   `json:"ram_provisoria"`
+	RAMBytesMedido uint64 `json:"ram_bytes_medido,omitempty"`
 }
 
 func readFile(path string) string {

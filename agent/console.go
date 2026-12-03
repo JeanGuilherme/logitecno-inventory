@@ -54,7 +54,15 @@ func printHardware(inv Inventory) {
 	campo("MODELO", inv.Model)
 	campo("SERIAL", inv.Serial)
 	campo("PROCES.", truncar(inv.CPU, 44))
-	campo("MEMORIA", formatarBytes(inv.RAMBytes))
+
+	if inv.RAMProvisoria {
+		campo("MEMORIA", "PENTE DE TESTE (nao conta)")
+		if inv.RAMBytesMedido > 0 {
+			campo("", "medido: "+formatarBytes(inv.RAMBytesMedido))
+		}
+	} else {
+		campo("MEMORIA", formatarBytes(inv.RAMBytes))
+	}
 
 	if len(inv.Disks) == 0 {
 		campo("HD", "NAO DETECTADO")
@@ -102,11 +110,11 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 	campo("LOTE", inv.Lote)
 	campo("ID MSCM", inv.IDMSCM)
 	campo("FORNECEDOR", inv.IDFornecedor)
-	campo("SERIAL", inv.Serial)
 	campo("MODELO", inv.Model)
+	campo("SERIAL", inv.Serial)
 	campo("PROCES.", truncar(inv.CPU, 44))
-	campo("MEMORIA", formatarBytes(inv.RAMBytes))
-
+	campo("MEMORIA", memoriaResumo(inv))
+	campo("BIOS SENHA", textoBIOS(inv))
 
 	fmt.Printf("%s%s%s\n", cGray, traco, cReset)
 
@@ -123,7 +131,6 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 		fmt.Printf("  %s!!%s  Proximo ID NAO atualizado: %s\n", cYellow, cReset, r.errProx.Error())
 	}
 
-	// Rede: mostra o motivo sempre, nunca so "sem rede".
 	if r.enviado {
 		fmt.Printf("  %sOK%s  Webhook enviado (HTTP %d, %dms, %d tentativa(s))\n",
 			cGreen, cReset, r.rede.HTTPStatus, r.rede.DurationMs, r.rede.Attempts)
@@ -149,6 +156,28 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 	}
 
 	fmt.Printf("%s%s%s\n", cGreen, linha, cReset)
+}
+
+func memoriaResumo(inv Inventory) string {
+	if inv.RAMProvisoria {
+		if inv.RAMBytesMedido > 0 {
+			return "TESTE — " + formatarBytes(inv.RAMBytesMedido) + " nao conta"
+		}
+		return "TESTE — nao conta"
+	}
+	return formatarBytes(inv.RAMBytes)
+}
+
+func textoBIOS(inv Inventory) string {
+	switch inv.BIOSPassword {
+	case "sim":
+		return "SIM"
+	case "nao":
+		return "nao"
+	case "nao_sei":
+		return "NAO VERIFICADO"
+	}
+	return "-"
 }
 
 func valorOuTraco(s string) string {

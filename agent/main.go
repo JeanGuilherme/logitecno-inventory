@@ -34,6 +34,48 @@ func main() {
 
 	printHardware(inv)
 
+	// Perguntas de campo. A memoria vem primeiro porque muda a
+	// interpretacao dos dados ja coletados; a BIOS e registro.
+	inv.RAMBytesMedido = inv.RAMBytes
+
+	if !cfg.SemPrompt {
+		provisoria := perguntarSimNao(
+			"Memoria colocada so para ligar?",
+			"Se voce colocou pente de teste, o total lido nao e o da maquina.",
+			false, tempoEsperaID)
+
+		inv.RAMProvisoria = provisoria
+		if provisoria {
+			inv.RAMBytes = 0
+			inv.RAMModules = nil
+			if inv.RAMBytesMedido > 0 {
+				inv.Errors = append(inv.Errors,
+					"ram medida ("+formatarBytes(inv.RAMBytesMedido)+") descartada: pente de teste")
+			}
+		}
+
+		bio := lerBIOSSecurity()
+		sugerido := "nao_sei"
+		switch bio.AdminPass {
+		case "enabled":
+			sugerido = "sim"
+		case "disabled":
+			sugerido = "nao"
+		}
+
+		inv.BIOSPasswordAuto = bio.AdminPass
+		inv.BIOSPasswordSrc = bio.Source
+		inv.BIOSPassword = perguntarTri(
+			"BIOS tem senha?",
+			"Tente entrar na BIOS (F2 / Del / F10). Se pedir senha, responda s.",
+			sugerido, tempoEsperaID)
+
+		if bio.Source == "ausente" {
+			inv.Errors = append(inv.Errors,
+				"SMBIOS Type 24 ausente: senha de BIOS nao pode ser lida por software")
+		}
+	}
+
 	inv.IDMSCM = pedirIDMSCM(cfg)
 	inv.IDFornecedor = pedirIDFornecedor(cfg)
 
