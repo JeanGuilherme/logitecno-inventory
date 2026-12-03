@@ -113,6 +113,14 @@ cp "$SCRIPT_DIR/init" "$IR/init";        chmod 755 "$IR/init"
 mkdir -p "$IR/agent"
 cp "$WORK/collect"    "$IR/agent/collect"; chmod 755 "$IR/agent/collect"
 
+# --- Splash de boot (opcional) ---
+if [ -f "$SCRIPT_DIR/logo.png" ]; then
+  cp "$SCRIPT_DIR/logo.png" "$IR/logo.png"
+  ok "splash: $(du -h "$IR/logo.png" | cut -f1)"
+else
+  warn "build/logo.png ausente — a tela fica preta ate o agente iniciar"
+fi
+
 DMIDECODE="$(command -v dmidecode)"
 cp -L "$DMIDECODE" "$IR/usr/bin/dmidecode"; chmod 755 "$IR/usr/bin/dmidecode"
 if file -L "$DMIDECODE" | grep -q "dynamically linked"; then
@@ -343,19 +351,19 @@ insmod search_label
 
 menuentry "LogiTecno Inventory (letra grande)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 fbcon=font:TER16x32
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 fbcon=font:TER16x32
     initrd /boot/initrd.img
 }
 
 menuentry "LogiTecno Inventory (letra normal)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 fbcon=font:VGA8x16
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 fbcon=font:VGA8x16
     initrd /boot/initrd.img
 }
 
 menuentry "LogiTecno Inventory (sem framebuffer)" {
     search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 fbcon=font:VGA16x32
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 fbcon=font:VGA16x32
     initrd /boot/initrd.img
 }
 

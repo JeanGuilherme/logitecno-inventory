@@ -44,10 +44,12 @@ LOG "fb0: $([ -e /dev/fb0 ] && echo "OK ($(cat /sys/class/graphics/fb0/name 2>/d
 
 # --- CONSOLE ---
 if [ -c /dev/tty0 ] && [ -e /dev/fb0 ]; then
-  exec </dev/tty0 >/dev/tty0 2>&1
   dmesg -n 1 2>/dev/null
   echo 1 > /proc/sys/kernel/printk 2>/dev/null
-  printf '\033[2J\033[H' 2>/dev/null
+  if [ -x /agent/collect ] && [ -f /logo.png ]; then
+    /agent/collect --splash /logo.png 2>/dev/null
+  fi
+  exec </dev/tty0 >/dev/tty0 2>&1
 else
   [ -c /dev/ttyS0 ] && exec </dev/ttyS0 >/dev/ttyS0 2>&1
 fi

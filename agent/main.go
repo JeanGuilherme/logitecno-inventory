@@ -22,6 +22,15 @@ type resultado struct {
 }
 
 func main() {
+	// Modo splash: chamado pelo /init antes de tudo, inclusive antes
+	// de ler o config.env. Sai sem imprimir nada na tela.
+	if len(os.Args) >= 3 && os.Args[1] == "--splash" {
+		if err := rodarSplash(os.Args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "splash: %v\n", err)
+		}
+		return
+	}
+
 	cfg := loadConfig()
 
 	limparTela()
