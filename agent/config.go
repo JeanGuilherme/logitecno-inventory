@@ -10,19 +10,21 @@ import (
 )
 
 type Config struct {
-	WebhookURL      string
-	WebhookToken    string
-	WebhookTimeout  int
-	WebhookInsecure bool
-	Lote            string
-	IDMSCM          string
-	IDFornecedor    string
-	ForceOffline    bool
-	SemPrompt       bool
-	Confirmar       bool
-	TempoConfirmar  int // 0 = espera infinita
-	Debug           bool
-	Path            string
+	WebhookURL         string
+	WebhookToken       string
+	WebhookTokenHeader string
+	WebhookOKMatch     string
+	WebhookTimeout     int
+	WebhookInsecure    bool
+	Lote               string
+	IDMSCM             string
+	IDFornecedor       string
+	ForceOffline       bool
+	SemPrompt          bool
+	Confirmar          bool
+	TempoConfirmar     int
+	Debug              bool
+	Path               string
 }
 
 func envOr(key, def string) string {
@@ -36,7 +38,8 @@ func loadConfig() Config {
 	cfg := Config{
 		WebhookURL:     os.Getenv("LOGITECNO_WEBHOOK_URL"),
 		WebhookToken:   os.Getenv("LOGITECNO_WEBHOOK_TOKEN"),
-		WebhookTimeout: 12,
+		WebhookTokenHeader: "X-Webhook-Token",
+		WebhookTimeout: 15,
 		Lote:           os.Getenv("LOGITECNO_LOTE"),
 		IDMSCM:         os.Getenv("LOGITECNO_ID_MSCM"),
 		IDFornecedor:   os.Getenv("LOGITECNO_ID_FORNECEDOR"),
@@ -110,6 +113,12 @@ func loadConfig() Config {
 			if valor == "1" {
 				cfg.Debug = true
 			}
+		case "WEBHOOK_TOKEN_HEADER":
+			if valor != "" {
+				cfg.WebhookTokenHeader = valor
+			}
+		case "WEBHOOK_OK_MATCH":
+			cfg.WebhookOKMatch = valor
 		}
 	}
 	return cfg

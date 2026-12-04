@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 // NetStatus viaja dentro do registro JSON e aparece na tela.
+// Response guarda o que o servidor respondeu, para auditoria.
 type NetStatus struct {
 	Online     bool   `json:"online"`
 	Dest       string `json:"dest,omitempty"`
@@ -26,9 +28,9 @@ type NetStatus struct {
 	Attempts   int    `json:"attempts,omitempty"`
 	DurationMs int64  `json:"duration_ms,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	Response   string `json:"response,omitempty"`
 }
 
-// hostDeURL extrai apenas o host de uma URL, sem porta e sem caminho.
 func hostDeURL(u string) string {
 	s := strings.TrimSpace(u)
 	if s == "" {
@@ -52,13 +54,14 @@ func hostDeURL(u string) string {
 	return s
 }
 
-// pingTCP testa alcance com conexao TCP real.
-// ICMP exige socket raw: nao existe no initramfs.
+func ehIP(s string) bool { return net.ParseIP(s) != nil }
+
+// pingTCP testa alcance com conexao TCP real (ICMP nao existe no initramfs).
 func pingTCP(host string, timeout time.Duration) bool {
 	if host == "" {
 		return false
 	}
-	for _, porta := range []string{"443", "80"} {
+	for _, porta := range []string{"80", "443"} {
 		c, err := net.DialTimeout("tcp", net.JoinHostPort(host, porta), timeout)
 		if err == nil {
 			c.Close()
@@ -68,7 +71,6 @@ func pingTCP(host string, timeout time.Duration) bool {
 	return false
 }
 
-// estadoRede le a pilha real do sistema, sem binario externo.
 func estadoRede() (iface, ip, gw, dns string) {
 	ifs, err := net.Interfaces()
 	if err == nil {
@@ -141,7 +143,6 @@ func estadoRedeStatus() NetStatus {
 	}
 }
 
-// checkNetwork mantem a assinatura antiga e preenche Dest/PingOK.
 func checkNetwork(url string) NetStatus {
 	st := estadoRedeStatus()
 	st.Dest = hostDeURL(url)
@@ -157,35 +158,44 @@ func checkNetwork(url string) NetStatus {
 
 	st.PingOK = pingTCP(st.Dest, 4*time.Second)
 	if !st.PingOK {
-		st.Reason = "destino " + st.Dest + " nao respondeu (TCP 443/80)"
+		st.Reason = "destino " + st.Dest + " nao respondeu (TCP 80/443)"
 	}
 	return st
 }
 
-// enviarWebhook faz POST do inventario e devolve o motivo exato da falha.
+// enviarWebhook serializa o inventario e posta. Mantem o corpo identico
+// ao de um "curl --data-binary @payload.json".
 func enviarWebhook(inv Inventory, cfg Config) NetStatus {
+	corpo, err := json.Marshal(inv)
+	if err != nil {
+		st := estadoRedeStatus()
+		st.Reason = "falha ao serializar JSON: " + err.Error()
+		return st
+	}
+	return postJSON(cfg.WebhookURL, corpo, inv, cfg)
+}
+
+// postJSON envia bytes crus e descreve exatamente o que o servidor respondeu.
+func postJSON(destino string, corpo []byte, inv Inventory, cfg Config) NetStatus {
 	st := estadoRedeStatus()
-	st.Dest = hostDeURL(cfg.WebhookURL)
+	st.Dest = hostDeURL(destino)
 
 	switch {
-	case cfg.WebhookURL == "":
+	case destino == "":
 		st.Reason = "WEBHOOK_URL vazio no config.env"
 		return st
 	case st.IP == "":
 		st.Reason = "interface sem IP (DHCP nao aplicou endereco)"
 		return st
-	case st.DNS == "" && strings.HasPrefix(cfg.WebhookURL, "https://"):
-		st.Reason = "sem DNS em /etc/resolv.conf — HTTPS nao resolve o nome"
+	case st.Dest == "":
+		st.Reason = "URL invalida: " + destino
+		return st
+	case !ehIP(st.Dest) && st.DNS == "":
+		st.Reason = "sem nameserver em /etc/resolv.conf — nome " + st.Dest + " nao resolve"
 		return st
 	}
 
 	st.PingOK = pingTCP(st.Dest, 4*time.Second)
-
-	body, err := json.Marshal(inv)
-	if err != nil {
-		st.Reason = "falha ao serializar JSON: " + err.Error()
-		return st
-	}
 
 	tr := &http.Transport{
 		Proxy:               nil,
@@ -199,11 +209,22 @@ func enviarWebhook(inv Inventory, cfg Config) NetStatus {
 
 	timeout := cfg.WebhookTimeout
 	if timeout <= 0 {
-		timeout = 12
+		timeout = 15
 	}
+
 	cli := &http.Client{
 		Timeout:   time.Duration(timeout) * time.Second,
 		Transport: tr,
+		// Redirect NAO pode ser seguido: em 301/302 o Go transforma POST em
+		// GET e descarta o corpo. O servidor devolve 200 e o payload se perde.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	cab := cfg.WebhookTokenHeader
+	if cab == "" {
+		cab = "X-Webhook-Token"
 	}
 
 	inicio := time.Now()
@@ -212,12 +233,16 @@ func enviarWebhook(inv Inventory, cfg Config) NetStatus {
 	for i := 1; i <= 3; i++ {
 		st.Attempts = i
 
-		req, err := http.NewRequest("POST", cfg.WebhookURL, bytes.NewReader(body))
+		// bytes.Reader define ContentLength: evita Transfer-Encoding chunked,
+		// que alguns PHP antigos e WAFs recusam sem avisar.
+		req, err := http.NewRequest("POST", destino, bytes.NewReader(corpo))
 		if err != nil {
 			st.Reason = "URL invalida: " + err.Error()
+			logWebhook("ERRO", destino, 0, "", st.Reason)
 			return st
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "LogiTecno-Inventory/"+schemaVersion)
 		if inv.Lote != "" {
 			req.Header.Set("X-Lote", inv.Lote)
@@ -226,29 +251,51 @@ func enviarWebhook(inv Inventory, cfg Config) NetStatus {
 			req.Header.Set("X-Id-Mscm", inv.IDMSCM)
 		}
 		if cfg.WebhookToken != "" {
-			req.Header.Set("Authorization", "Bearer "+cfg.WebhookToken)
+			req.Header.Set(cab, cfg.WebhookToken)
 		}
 
 		resp, err := cli.Do(req)
 		if err != nil {
 			ultimo = simplificarErro(err)
+			logWebhook("REDE", destino, 0, "", ultimo)
 			time.Sleep(time.Duration(i) * time.Second)
 			continue
 		}
 
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		resp.Body.Close()
 
+		corpoResp := strings.TrimSpace(string(b))
 		st.HTTPStatus = resp.StatusCode
+		st.Response = truncar(corpoResp, 300)
 		st.DurationMs = time.Since(inicio).Milliseconds()
 
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			st.Online = true
-			st.Reason = ""
+		logWebhook("HTTP", destino, resp.StatusCode, st.Response, "")
+
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			st.Reason = fmt.Sprintf(
+				"HTTP %d redirect para %q — 301/302 descartam o corpo do POST",
+				resp.StatusCode, resp.Header.Get("Location"))
 			return st
 		}
 
-		ultimo = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if cfg.WebhookOKMatch == "" {
+				st.Online = true
+				st.Reason = ""
+				return st
+			}
+			if strings.Contains(corpoResp, cfg.WebhookOKMatch) {
+				st.Online = true
+				st.Reason = ""
+				return st
+			}
+			st.Reason = fmt.Sprintf("HTTP %d mas a resposta nao contem %q: %s",
+				resp.StatusCode, cfg.WebhookOKMatch, truncar(corpoResp, 160))
+			return st
+		}
+
+		ultimo = fmt.Sprintf("HTTP %d %s", resp.StatusCode, truncar(corpoResp, 120))
 		time.Sleep(time.Duration(i) * time.Second)
 	}
 
@@ -257,7 +304,87 @@ func enviarWebhook(inv Inventory, cfg Config) NetStatus {
 	return st
 }
 
-// simplificarErro traduz erro de rede em algo acionavel no campo.
+// logWebhook grava o intercambio em coletas/webhook.log — o unico jeito de
+// saber o que o servidor disse quando a tela ja passou.
+func logWebhook(tipo, url string, status int, corpo, obs string) {
+	qp := queuePath()
+	if qp == "" {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(qp), "webhook.log"),
+		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	fmt.Fprintf(f, "%s [%s] %s status=%d obs=%q corpo=%q\n",
+		time.Now().Format("2006-01-02 15:04:05"), tipo, url, status, obs, corpo)
+	f.Sync()
+}
+
+// rodarTesteWebhook manda o ULTIMO registro da fila para o endpoint e mostra
+// a resposta crua. Uso: ./collect --webhook-test /mnt/config.env
+func rodarTesteWebhook(caminhoConfig string) {
+	os.Setenv("LOGITECNO_CONFIG", caminhoConfig)
+	cfg := loadConfig()
+
+	fmt.Printf("\nURL:     %s\n", cfg.WebhookURL)
+	fmt.Printf("Header:  %s\n", valorOuTraco(cfg.WebhookTokenHeader))
+	fmt.Printf("Token:   %s\n", mascarar(cfg.WebhookToken))
+	fmt.Printf("OK match:%s\n\n", valorOuTraco(cfg.WebhookOKMatch))
+
+	inv := Inventory{Lote: cfg.Lote, IDMSCM: cfg.IDMSCM}
+	corpo := []byte(`{"teste":"logitecno","origem":"--webhook-test"}`)
+
+	qp := filepath.Join(filepath.Dir(caminhoConfig), "coletas", "queue.jsonl")
+	if b, err := os.ReadFile(qp); err == nil {
+		linhas := strings.Split(strings.TrimSpace(string(b)), "\n")
+		if len(linhas) > 0 && strings.TrimSpace(linhas[len(linhas)-1]) != "" {
+			corpo = []byte(linhas[len(linhas)-1])
+			var tmp Inventory
+			if json.Unmarshal(corpo, &tmp) == nil {
+				inv = tmp
+				if inv.Lote == "" {
+					inv.Lote = cfg.Lote
+				}
+				if inv.IDMSCM == "" {
+					inv.IDMSCM = cfg.IDMSCM
+				}
+			}
+			fmt.Printf("Payload: ultimo registro de %s (%d bytes)\n\n", qp, len(corpo))
+		}
+	}
+	if len(corpo) < 60 || string(corpo) == "" {
+		fmt.Printf("Payload: sintetico (%d bytes)\n\n", len(corpo))
+	}
+
+	st := postJSON(cfg.WebhookURL, corpo, inv, cfg)
+
+	fmt.Printf("status:    %d\n", st.HTTPStatus)
+	fmt.Printf("tentativa: %d\n", st.Attempts)
+	fmt.Printf("duracao:   %dms\n", st.DurationMs)
+	fmt.Printf("entregue:  %v\n", st.Online)
+	if st.Response != "" {
+		fmt.Printf("resposta:  %s\n", st.Response)
+	}
+	if st.Reason != "" {
+		fmt.Printf("motivo:    %s\n", st.Reason)
+	}
+	fmt.Println()
+}
+
+func mascarar(s string) string {
+	if len(s) <= 8 {
+		if s == "" {
+			return "-"
+		}
+		return "***"
+	}
+	return s[:4] + "..." + s[len(s)-4:] +
+		fmt.Sprintf(" (%d chars)", len(s))
+}
+
 func simplificarErro(err error) string {
 	s := strings.ToLower(err.Error())
 	switch {

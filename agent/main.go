@@ -28,6 +28,11 @@ func main() {
 		}
 		return
 	}
+	
+	if len(os.Args) >= 3 && os.Args[1] == "--webhook-test" {
+		rodarTesteWebhook(os.Args[2])
+		return
+	}
 
 	// Desenha o logo direto no framebuffer ANTES de qualquer escrita no
 	// console. A partir da primeira escrita em tty0 o fbcon repinta as
