@@ -44,6 +44,14 @@ func main() {
 	// Coleta primeiro, com o logo ainda na tela. Nao limpa nada aqui.
 	inv := collectInventory()
 	inv.Lote = cfg.Lote
+	if cfg.PerguntarOperador && !cfg.SemPrompt {
+		cfg.Operador = pedirOperador(cfg)
+	}
+	inv.Operador = cfg.Operador
+
+	if inv.Operador == "" {
+		inv.Errors = append(inv.Errors, "operador nao informado no config.env")
+	}
 	inv.Network = estadoRedeStatus()
 	inv.Battery = coletarBateria()
 
@@ -263,4 +271,58 @@ func esperarEnterFinal(cfg Config) {
 	if _, ok := lerLinha(timeout); !ok {
 		fmt.Printf("  %sSem confirmacao — encerrando.%s\n", cYellow, cReset)
 	}
+}
+
+// pedirOperador existe para o caso de pendrive compartilhado entre turnos.
+// Sem isto, o nome gravado uma vez fica errado para todos os seguintes —
+// atribuicao falsa e pior que atribuicao ausente.
+func pedirOperador(cfg Config) string {
+	iniciarLeitor()
+
+	for i := 0; i < 3; i++ {
+		fmt.Printf("\n  %sOPERADOR responsavel%s\n", cWhite, cReset)
+		if cfg.Operador != "" {
+			fmt.Printf("  %s(Enter aceita: %s)%s\n", cGray, cfg.Operador, cReset)
+		}
+		fmt.Printf("  %s>%s ", cCyan, cReset)
+		os.Stdout.Sync()
+
+		v, ok := lerLinha(tempoEsperaID)
+		if !ok {
+			fmt.Println()
+			return cfg.Operador
+		}
+
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return cfg.Operador
+		}
+		if !operadorValido(v) {
+			printErro("use apenas letras, numeros, ponto, hifen ou _ (max 20)")
+			continue
+		}
+		return strings.ToUpper(v)
+	}
+
+	printWarn("3 tentativas invalidas — mantendo o operador do config.env")
+	return cfg.Operador
+}
+
+// operadorValido barra espaco e acento: "João Silva" vira "JOAO SILVA",
+// "joao silva" e "J.Silva" no mesmo lote — e ai nao ha relatorio possivel.
+func operadorValido(s string) bool {
+	if len(s) == 0 || len(s) > 20 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '.', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -28,10 +28,17 @@ func printCabecalho(cfg Config) {
 	fmt.Printf("%s%s%s\n", cCyan, linha, cReset)
 	fmt.Printf("%s  LogiTecno Inventory%s\n", cBold, cReset)
 	fmt.Printf("%s%s%s\n", cCyan, linha, cReset)
+
 	if cfg.Lote != "" {
 		fmt.Printf("  %sLote:%s %s\n", cGray, cReset, cfg.Lote)
 	} else {
 		fmt.Printf("  %sLote:%s %sNAO DEFINIDO no config.env%s\n", cGray, cReset, cYellow, cReset)
+	}
+
+	if cfg.Operador != "" {
+		fmt.Printf("  %sOperador:%s %s\n", cGray, cReset, cfg.Operador)
+	} else {
+		fmt.Printf("  %sOperador:%s %sNAO DEFINIDO no config.env%s\n", cGray, cReset, cYellow, cReset)
 	}
 }
 
@@ -110,6 +117,7 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 	}
 
 	campo("LOTE", inv.Lote)
+	campo("OPERADOR", inv.Operador)
 	campo("ID MSCM", inv.IDMSCM)
 	campo("FORNECEDOR", inv.IDFornecedor)
 	campo("MODELO", inv.Model)

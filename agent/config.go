@@ -17,6 +17,8 @@ type Config struct {
 	WebhookTimeout     int
 	WebhookInsecure    bool
 	Lote               string
+	Operador          string
+	PerguntarOperador bool
 	IDMSCM             string
 	IDFornecedor       string
 	ForceOffline       bool
@@ -41,6 +43,7 @@ func loadConfig() Config {
 		WebhookTokenHeader: "X-Webhook-Token",
 		WebhookTimeout: 15,
 		Lote:           os.Getenv("LOGITECNO_LOTE"),
+		Operador:     os.Getenv("LOGITECNO_OPERADOR"),
 		IDMSCM:         os.Getenv("LOGITECNO_ID_MSCM"),
 		IDFornecedor:   os.Getenv("LOGITECNO_ID_FORNECEDOR"),
 		ForceOffline:   os.Getenv("LOGITECNO_OFFLINE") == "1",
@@ -75,6 +78,12 @@ func loadConfig() Config {
 			if cfg.Lote == "" {
 				cfg.Lote = valor
 			}
+		case "OPERADOR":
+			if cfg.Operador == "" {
+				cfg.Operador = valor
+			}
+		case "PERGUNTAR_OPERADOR":
+			cfg.PerguntarOperador = valor == "1"
 		case "ID_MSCM":
 			if cfg.IDMSCM == "" {
 				cfg.IDMSCM = valor
