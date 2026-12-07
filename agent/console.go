@@ -54,6 +54,8 @@ func printHardware(inv Inventory) {
 	campo("MODELO", inv.Model)
 	campo("SERIAL", inv.Serial)
 	campo("PROCES.", truncar(inv.CPU, 44))
+	campo("BATERIA", textoBateria(inv))
+	campo("HD", textoDisco(inv))
 
 	if inv.RAMProvisoria {
 		campo("MEMORIA", "PENTE DE TESTE (nao conta)")
