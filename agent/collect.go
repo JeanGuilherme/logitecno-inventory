@@ -57,6 +57,7 @@ type Inventory struct {
 	RAMModules    []MemoryModule `json:"ram_modules"`
 	RAMSlotsTotal int            `json:"ram_slots_total"`
 	RAMSlotsFree  int            `json:"ram_slots_free"`
+	Battery Battery `json:"battery"`
 
 	Disks []Disk   `json:"disks"`
 	MACs  []string `json:"macs"`

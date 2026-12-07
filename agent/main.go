@@ -45,6 +45,7 @@ func main() {
 	inv := collectInventory()
 	inv.Lote = cfg.Lote
 	inv.Network = estadoRedeStatus()
+	inv.Battery = coletarBateria()
 
 	limparTela()
 	printCabecalho(cfg)

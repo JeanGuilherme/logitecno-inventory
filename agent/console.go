@@ -112,6 +112,8 @@ func printResumo(inv Inventory, cfg Config, r resultado) {
 	campo("FORNECEDOR", inv.IDFornecedor)
 	campo("MODELO", inv.Model)
 	campo("SERIAL", inv.Serial)
+	campo("BATERIA", textoBateria(inv))
+	campo("HD", textoDisco(inv))
 	campo("PROCES.", truncar(inv.CPU, 44))
 	campo("MEMORIA", memoriaResumo(inv))
 	campo("BIOS SENHA", textoBIOS(inv))
