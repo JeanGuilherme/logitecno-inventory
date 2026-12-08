@@ -2,16 +2,6 @@ package main
 
 import "strings"
 
-// Resumo e a visao achatada do registro: um campo por informacao, com o
-// tipo correto, pronta para importar em planilha sem recalcular nada.
-//
-// Regra que impede divergencia: a TELA le este struct, nao os campos
-// originais. Um formatador, dois consumidores. Se a coleta mudar, muda
-// um lugar so.
-//
-// Unidades (proposital, e a convencao do mercado):
-//   memoria_gb -> binario (1024^3). 8 GiB aparece como 8.
-//   hd_gb      -> decimal (1e9).    500 GB aparece como 500.
 type Resumo struct {
 	Versao int `json:"resumo_versao"`
 
@@ -52,8 +42,6 @@ type Resumo struct {
 
 const versaoResumo = 1
 
-// montarResumo roda DEPOIS da coleta e dos IDs, ANTES de gravar.
-// O arquivo e o POST saem do mesmo objeto: o que esta na tela esta no JSON.
 func montarResumo(inv *Inventory, proximo string, duplicado bool) Resumo {
 	r := Resumo{
 		Versao:            versaoResumo,
@@ -102,7 +90,6 @@ func montarResumo(inv *Inventory, proximo string, duplicado bool) Resumo {
 	return r
 }
 
-// gbBinario converte RAM: 8589934592 -> 8.
 func gbBinario(b uint64) int {
 	if b == 0 {
 		return 0
@@ -110,7 +97,6 @@ func gbBinario(b uint64) int {
 	return int((b + (1 << 29)) / (1 << 30))
 }
 
-// gbDecimal converte disco: 500107862016 -> 500, como esta na etiqueta.
 func gbDecimal(b uint64) int {
 	if b == 0 {
 		return 0

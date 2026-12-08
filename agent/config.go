@@ -16,18 +16,21 @@ type Config struct {
 	WebhookOKMatch     string
 	WebhookTimeout     int
 	WebhookInsecure    bool
-	Lote               string
+
+	Lote              string
+	IDMSCM            string
+	IDFornecedor      string
 	Operador          string
 	PerguntarOperador bool
-	IDMSCM             string
-	IDFornecedor       string
-	ForceOffline       bool
-	SemPrompt          bool
-	Confirmar          bool
-	TempoConfirmar     int
-	Debug              bool
-	Path               string
-	RedeTentativas 	   int
+
+	ForceOffline   bool
+	SemPrompt      bool
+	Confirmar      bool
+	TempoConfirmar int
+	RedeTentativas int
+	Debug          bool
+
+	Path string
 }
 
 func envOr(key, def string) string {
@@ -39,21 +42,24 @@ func envOr(key, def string) string {
 
 func loadConfig() Config {
 	cfg := Config{
-		WebhookURL:     os.Getenv("LOGITECNO_WEBHOOK_URL"),
-		WebhookToken:   os.Getenv("LOGITECNO_WEBHOOK_TOKEN"),
+		WebhookURL:         os.Getenv("LOGITECNO_WEBHOOK_URL"),
+		WebhookToken:       os.Getenv("LOGITECNO_WEBHOOK_TOKEN"),
 		WebhookTokenHeader: "X-Webhook-Token",
-		WebhookTimeout: 15,
-		Lote:           os.Getenv("LOGITECNO_LOTE"),
+		WebhookTimeout:     15,
+
+		Lote:         os.Getenv("LOGITECNO_LOTE"),
+		IDMSCM:       os.Getenv("LOGITECNO_ID_MSCM"),
+		IDFornecedor: os.Getenv("LOGITECNO_ID_FORNECEDOR"),
 		Operador:     os.Getenv("LOGITECNO_OPERADOR"),
-		IDMSCM:         os.Getenv("LOGITECNO_ID_MSCM"),
-		IDFornecedor:   os.Getenv("LOGITECNO_ID_FORNECEDOR"),
+
 		ForceOffline:   os.Getenv("LOGITECNO_OFFLINE") == "1",
 		SemPrompt:      os.Getenv("LOGITECNO_SEM_PROMPT") == "1",
 		Confirmar:      os.Getenv("LOGITECNO_CONFIRMAR") != "0",
 		Debug:          os.Getenv("LOGITECNO_DEBUG") == "1",
 		TempoConfirmar: 0,
-		Path:           envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
 		RedeTentativas: 2,
+
+		Path: envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
 	}
 
 	f, err := os.Open(cfg.Path)
@@ -80,16 +86,20 @@ func loadConfig() Config {
 			if cfg.Lote == "" {
 				cfg.Lote = valor
 			}
+		case "ID_MSCM":
+			if cfg.IDMSCM == "" {
+				cfg.IDMSCM = valor
+			}
+		case "ID_FORNECEDOR":
+			if cfg.IDFornecedor == "" {
+				cfg.IDFornecedor = valor
+			}
 		case "OPERADOR":
 			if cfg.Operador == "" {
 				cfg.Operador = valor
 			}
 		case "PERGUNTAR_OPERADOR":
 			cfg.PerguntarOperador = valor == "1"
-		case "ID_MSCM":
-			if cfg.IDMSCM == "" {
-				cfg.IDMSCM = valor
-			}
 		case "WEBHOOK_URL":
 			if cfg.WebhookURL == "" {
 				cfg.WebhookURL = valor
@@ -98,42 +108,34 @@ func loadConfig() Config {
 			if cfg.WebhookToken == "" {
 				cfg.WebhookToken = valor
 			}
-		case "WEBHOOK_TIMEOUT":
-			if n, err := strconv.Atoi(valor); err == nil && n > 0 {
-				cfg.WebhookTimeout = n
-			}
-		case "WEBHOOK_INSECURE":
-			cfg.WebhookInsecure = valor == "1"
-		case "ID_FORNECEDOR":
-			if cfg.IDFornecedor == "" {
-				cfg.IDFornecedor = valor
-			}
-		case "OFFLINE":
-			cfg.ForceOffline = valor == "1"
-		case "SEM_PROMPT":
-			if valor == "1" {
-				cfg.SemPrompt = true
-			}
-		case "CONFIRMAR":
-			cfg.Confirmar = valor != "0"
-		case "TEMPO_CONFIRMA":
-			if n, err := strconv.Atoi(valor); err == nil && n >= 0 {
-				cfg.TempoConfirmar = n
-			}
-		case "DEBUG":
-			if valor == "1" {
-				cfg.Debug = true
-			}
 		case "WEBHOOK_TOKEN_HEADER":
 			if valor != "" {
 				cfg.WebhookTokenHeader = valor
 			}
 		case "WEBHOOK_OK_MATCH":
 			cfg.WebhookOKMatch = valor
+		case "WEBHOOK_TIMEOUT":
+			if n, err := strconv.Atoi(valor); err == nil && n > 0 {
+				cfg.WebhookTimeout = n
+			}
+		case "WEBHOOK_INSECURE":
+			cfg.WebhookInsecure = valor == "1"
+		case "OFFLINE":
+			cfg.ForceOffline = valor == "1"
+		case "SEM_PROMPT":
+			cfg.SemPrompt = valor == "1"
+		case "CONFIRMAR":
+			cfg.Confirmar = valor != "0"
+		case "TEMPO_CONFIRMA":
+			if n, err := strconv.Atoi(valor); err == nil && n >= 0 {
+				cfg.TempoConfirmar = n
+			}
 		case "REDE_TENTATIVAS":
 			if n, err := strconv.Atoi(valor); err == nil && n >= 0 {
 				cfg.RedeTentativas = n
 			}
+		case "DEBUG":
+			cfg.Debug = valor == "1"
 		}
 	}
 	return cfg
@@ -218,6 +220,10 @@ func gravarAtomico(caminho string, dados []byte) error {
 		}
 	}
 
-	syncDir(dir)
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
+
 	return nil
 }

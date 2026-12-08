@@ -9,27 +9,26 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-// NetStatus viaja dentro do registro JSON e aparece na tela.
-// Response guarda o que o servidor respondeu, para auditoria.
 type NetStatus struct {
-	Online     bool   `json:"online"`
-	Dest       string `json:"dest,omitempty"`
-	PingOK     bool   `json:"ping_ok"`
-	Interface  string `json:"interface,omitempty"`
-	IP         string `json:"ip,omitempty"`
-	Gateway    string `json:"gateway,omitempty"`
-	DNS        string `json:"dns,omitempty"`
-	HTTPStatus int    `json:"http_status,omitempty"`
-	Attempts   int    `json:"attempts,omitempty"`
-	DurationMs int64  `json:"duration_ms,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Response   string `json:"response,omitempty"`
-	RedeRetries int `json:"rede_retries,omitempty"`
+	Online      bool   `json:"online"`
+	Dest        string `json:"dest,omitempty"`
+	PingOK      bool   `json:"ping_ok"`
+	Interface   string `json:"interface,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	Gateway     string `json:"gateway,omitempty"`
+	DNS         string `json:"dns,omitempty"`
+	HTTPStatus  int    `json:"http_status,omitempty"`
+	Attempts    int    `json:"attempts,omitempty"`
+	DurationMs  int64  `json:"duration_ms,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Response    string `json:"response,omitempty"`
+	RedeRetries int    `json:"rede_retries,omitempty"`
 }
 
 func hostDeURL(u string) string {
@@ -57,7 +56,6 @@ func hostDeURL(u string) string {
 
 func ehIP(s string) bool { return net.ParseIP(s) != nil }
 
-// pingTCP testa alcance com conexao TCP real (ICMP nao existe no initramfs).
 func pingTCP(host string, timeout time.Duration) bool {
 	if host == "" {
 		return false
@@ -164,8 +162,6 @@ func checkNetwork(url string) NetStatus {
 	return st
 }
 
-// enviarWebhook serializa o inventario e posta. Mantem o corpo identico
-// ao de um "curl --data-binary @payload.json".
 func enviarWebhook(inv Inventory, cfg Config) NetStatus {
 	corpo, err := json.Marshal(inv)
 	if err != nil {
@@ -176,7 +172,6 @@ func enviarWebhook(inv Inventory, cfg Config) NetStatus {
 	return postJSON(cfg.WebhookURL, corpo, inv, cfg)
 }
 
-// postJSON envia bytes crus e descreve exatamente o que o servidor respondeu.
 func postJSON(destino string, corpo []byte, inv Inventory, cfg Config) NetStatus {
 	st := estadoRedeStatus()
 	st.Dest = hostDeURL(destino)
@@ -216,8 +211,6 @@ func postJSON(destino string, corpo []byte, inv Inventory, cfg Config) NetStatus
 	cli := &http.Client{
 		Timeout:   time.Duration(timeout) * time.Second,
 		Transport: tr,
-		// Redirect NAO pode ser seguido: em 301/302 o Go transforma POST em
-		// GET e descarta o corpo. O servidor devolve 200 e o payload se perde.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -234,8 +227,6 @@ func postJSON(destino string, corpo []byte, inv Inventory, cfg Config) NetStatus
 	for i := 1; i <= 3; i++ {
 		st.Attempts = i
 
-		// bytes.Reader define ContentLength: evita Transfer-Encoding chunked,
-		// que alguns PHP antigos e WAFs recusam sem avisar.
 		req, err := http.NewRequest("POST", destino, bytes.NewReader(corpo))
 		if err != nil {
 			st.Reason = "URL invalida: " + err.Error()
@@ -305,8 +296,6 @@ func postJSON(destino string, corpo []byte, inv Inventory, cfg Config) NetStatus
 	return st
 }
 
-// logWebhook grava o intercambio em coletas/webhook.log — o unico jeito de
-// saber o que o servidor disse quando a tela ja passou.
 func logWebhook(tipo, url string, status int, corpo, obs string) {
 	qp := queuePath()
 	if qp == "" {
@@ -324,16 +313,14 @@ func logWebhook(tipo, url string, status int, corpo, obs string) {
 	f.Sync()
 }
 
-// rodarTesteWebhook manda o ULTIMO registro da fila para o endpoint e mostra
-// a resposta crua. Uso: ./collect --webhook-test /mnt/config.env
 func rodarTesteWebhook(caminhoConfig string) {
 	os.Setenv("LOGITECNO_CONFIG", caminhoConfig)
 	cfg := loadConfig()
 
-	fmt.Printf("\nURL:     %s\n", cfg.WebhookURL)
-	fmt.Printf("Header:  %s\n", valorOuTraco(cfg.WebhookTokenHeader))
-	fmt.Printf("Token:   %s\n", mascarar(cfg.WebhookToken))
-	fmt.Printf("OK match:%s\n\n", valorOuTraco(cfg.WebhookOKMatch))
+	fmt.Printf("\nURL:      %s\n", cfg.WebhookURL)
+	fmt.Printf("Header:   %s\n", valorOuTraco(cfg.WebhookTokenHeader))
+	fmt.Printf("Token:    %s\n", mascarar(cfg.WebhookToken))
+	fmt.Printf("OK match: %s\n\n", valorOuTraco(cfg.WebhookOKMatch))
 
 	inv := Inventory{Lote: cfg.Lote, IDMSCM: cfg.IDMSCM}
 	corpo := []byte(`{"teste":"logitecno","origem":"--webhook-test"}`)
@@ -356,9 +343,6 @@ func rodarTesteWebhook(caminhoConfig string) {
 			fmt.Printf("Payload: ultimo registro de %s (%d bytes)\n\n", qp, len(corpo))
 		}
 	}
-	if len(corpo) < 60 || string(corpo) == "" {
-		fmt.Printf("Payload: sintetico (%d bytes)\n\n", len(corpo))
-	}
 
 	st := postJSON(cfg.WebhookURL, corpo, inv, cfg)
 
@@ -376,14 +360,13 @@ func rodarTesteWebhook(caminhoConfig string) {
 }
 
 func mascarar(s string) string {
+	if s == "" {
+		return "-"
+	}
 	if len(s) <= 8 {
-		if s == "" {
-			return "-"
-		}
 		return "***"
 	}
-	return s[:4] + "..." + s[len(s)-4:] +
-		fmt.Sprintf(" (%d chars)", len(s))
+	return s[:4] + "..." + s[len(s)-4:] + fmt.Sprintf(" (%d chars)", len(s))
 }
 
 func simplificarErro(err error) string {
@@ -407,10 +390,8 @@ func simplificarErro(err error) string {
 	return err.Error()
 }
 
-// ---- rede: diagnostico e renegociacao ----
+// ---- diagnostico e renegociacao ----
 
-// scriptDHCP e identico ao que o /init escreve. Precisa ser, porque o
-// udhcpc chama este script para aplicar IP, rota e DNS.
 const scriptDHCP = `#!/bin/busybox sh
 case "$1" in
   deconfig)
@@ -430,8 +411,6 @@ case "$1" in
 esac
 `
 
-// bb roda um applet do busybox. O agente e estatico e nao tem shell,
-// mas o busybox esta no initramfs junto com ele.
 func bb(args ...string) {
 	exe := "/bin/busybox"
 	if _, err := os.Stat(exe); err != nil {
@@ -441,12 +420,9 @@ func bb(args ...string) {
 		}
 		exe = p
 	}
-	exec.Command(exe, args...).Run()
+	_ = exec.Command(exe, args...).Run()
 }
 
-// primeiraInterface acha uma placa fisica, com ou sem IP.
-// estadoRede so devolve interface quando ha IP — aqui precisamos dela
-// justamente quando NAO ha IP.
 func primeiraInterface() string {
 	dirs, _ := filepath.Glob("/sys/class/net/*")
 	for _, d := range dirs {
@@ -462,8 +438,6 @@ func primeiraInterface() string {
 	return ""
 }
 
-// textoCabo le o carrier. E o diagnostico mais util do campo: metade dos
-// casos de "sem rede" e cabo fora, e isso o operador resolve com a mao.
 func textoCabo(iface string) string {
 	if iface == "" {
 		return "sem interface"
@@ -483,15 +457,12 @@ func textoCabo(iface string) string {
 	return "desconhecido"
 }
 
-// renovarRede reergue a interface e pede DHCP de novo.
 func renovarRede() {
 	iface := primeiraInterface()
 	if iface == "" {
 		return
 	}
 
-	// Se o /init nao chegou a criar o script (nao achou interface no boot),
-	// cria agora. Sem ele o udhcpc obtem lease e nao aplica nada.
 	if _, err := os.Stat("/tmp/dhcp.sh"); err != nil {
 		if err := os.WriteFile("/tmp/dhcp.sh", []byte(scriptDHCP), 0755); err != nil {
 			return
@@ -502,19 +473,11 @@ func renovarRede() {
 	bb("udhcpc", "-i", iface, "-s", "/tmp/dhcp.sh", "-n", "-q", "-t", "6", "-T", "3")
 }
 
-// sincronizarRelogio existe porque HTTPS quebra com relogio errado.
-// Maquina com bateria CMOS morta acorda em 2010 e o Go recusa o
-// certificado com "not yet valid" — e o erro nao diz que o problema e a hora.
 func sincronizarRelogio() {
 	bb("hwclock", "-s")
-	if b, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil && len(b) > 0 {
-		// segue
-	}
 	bb("ntpd", "-q", "-n", "-p", "pool.ntp.org")
 }
 
-// verificarConexao testa o que o webhook realmente precisa: IP, DNS e
-// alcance TCP ao destino. IP sozinho nao garante que o POST vai sair.
 func verificarConexao(cfg Config) NetStatus {
 	st := estadoRedeStatus()
 	st.Dest = hostDeURL(cfg.WebhookURL)
@@ -549,6 +512,7 @@ func verificarConexao(cfg Config) NetStatus {
 	}
 
 	st.PingOK = true
+	st.Online = true
 	return st
 }
 
