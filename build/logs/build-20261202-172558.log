@@ -1,0 +1,64 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261202-172558.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-149-generic
+
+[1;36m[1b][0m Modulos de console no host (diagnostico)
+  fbcon            AUSENTE
+  simpledrm        EMBUTIDO (=y)
+  efifb            AUSENTE
+  vesafb           AUSENTE
+  drm              EMBUTIDO (=y)
+  drm_kms_helper   EMBUTIDO (=y)
+  usbhid           modulo (kernel/drivers/hid/usbhid/usbhid.ko.zst)
+  atkbd            EMBUTIDO (=y)
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+  [1;32mOK[0m agente: 5.3M
+
+[1;36m[3/8][0m Montando initramfs (busybox + dmidecode + modulos + agente)
+  [1;32mOK[0m dmidecode: 136K
+  [1;32mOK[0m modulos copiados: 26 (+ dependencias)
+  [1;33mAVISO[0m inexistentes no host: efifb vesafb fbcon
+
+[1;36m[3b][0m Verificacao de modulos criticos
+  [1;32mOK[0m    fat           
+  [1;32mOK[0m    vfat          
+  [1;32mOK[0m    usb-storage   
+  [1;32mOK[0m    sd_mod        
+  [1;32mOK[0m    ahci          
+  [1;32mOK[0m    nvme          
+  [1;32mOK[0m    usbhid        
+  [1;32mOK[0m    atkbd         
+
+[1;36m[3c][0m Console de video (informativo, nao bloqueia)
+  fbcon:            embutido (=y)
+  framebuffer base: 1 driver(s)
+
+[1;36m[4/8][0m Criando imagem de disco (2G)
+  [1;32mOK[0m loop: /dev/loop0
+
+[1;36m[5/8][0m Formatando FAT32 (LOGITECNO)
+  [1;32mOK[0m FAT32 criado
+
+[1;36m[6/8][0m Copiando kernel, initramfs e agente
+  [1;32mOK[0m arquivos copiados
+
+[1;36m[7/8][0m Instalando GRUB (UEFI + BIOS)
+  [1;32mOK[0m GRUB instalado
+
+[1;36m[8/8][0m Pronto
+
+============================================================
+  BUILD CONCLUIDO
+============================================================
+  Imagem: /home/jean/logitecno-inventory/iso/logitecno-usb.img (58M)
+
+  Testar BIOS:  sudo ./test-qemu.sh bios
+  Testar UEFI:  sudo ./test-qemu.sh uefi
+  Testar video: sudo ./test-qemu.sh curses
+  Gravar:       sudo ./flash-usb.sh /dev/sdX
+
+============================================================

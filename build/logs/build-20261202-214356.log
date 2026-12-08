@@ -1,0 +1,24 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261202-214356.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-151-generic
+
+[1;36m[1b][0m Video no kernel do host
+  CONFIG_SYSFB_SIMPLEFB=y
+  CONFIG_DRM_FBDEV_EMULATION=y
+  CONFIG_DRM_SIMPLEDRM=y
+  CONFIG_FRAMEBUFFER_CONSOLE=y
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+# logitecno/collect
+./network.go:9:6: NetStatus redeclared in this block
+	./net.go:18:6: other declaration of NetStatus
+./network.go:37:35: unknown field PingOK in struct literal of type NetStatus
+./network.go:37:50: unknown field Dest in struct literal of type NetStatus
+./network.go:41:33: unknown field PingOK in struct literal of type NetStatus
+./network.go:41:47: unknown field Dest in struct literal of type NetStatus
+
+[1;31mERRO:[0m falha ao compilar o agente
+Log: /home/jean/logitecno-inventory/build/logs/build-20261202-214356.log

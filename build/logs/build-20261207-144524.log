@@ -1,0 +1,62 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261207-144524.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-151-generic
+
+[1;36m[1b][0m Video no kernel do host
+  CONFIG_SYSFB_SIMPLEFB=y
+  CONFIG_DRM_FBDEV_EMULATION=y
+  CONFIG_DRM_SIMPLEDRM=y
+  CONFIG_FRAMEBUFFER_CONSOLE=y
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+  [1;32mOK[0m agente: 5.6M
+
+[1;36m[3/8][0m Montando initramfs
+  [1;32mOK[0m splash: 736K
+  [1;32mOK[0m dmidecode: 136K
+  [1;32mOK[0m firmware: rtl_nic
+  [1;32mOK[0m CA: 164K
+  [1;32mOK[0m modulos copiados: 30 (+ dependencias)
+  [1;33mAVISO[0m nao existem como modulo no host: drm_fbdev_shmem efifb vesafb simplefb fbcon softcursor bitblit
+
+[1;36m[3b][0m Verificacao
+  [1;32mOK[0m    fat             
+  [1;32mOK[0m    vfat            
+  [1;32mOK[0m    usb-storage     
+  [1;32mOK[0m    sd_mod          
+  [1;32mOK[0m    ahci            
+  [1;32mOK[0m    nvme            
+  [1;32mOK[0m    usbhid          
+  [1;32mOK[0m    hid-generic     
+  [1;32mOK[0m    simpledrm        framebuffer
+  [1;32mOK[0m    total            30 arquivos .ko
+  [1;32mOK[0m initramfs: 6.9M
+
+[1;36m[4/8][0m Criando imagem (2G)
+  [1;32mOK[0m loop: /dev/loop0
+
+[1;36m[5/8][0m Formatando FAT32 (LOGITECNO)
+  [1;32mOK[0m FAT32 montado
+
+[1;36m[6/8][0m Copiando arquivos
+  [1;32mOK[0m arquivos copiados
+
+[1;36m[7/8][0m Instalando GRUB
+  [1;32mOK[0m GRUB instalado
+
+[1;36m[8/8][0m Pronto
+
+============================================================
+  BUILD CONCLUIDO
+============================================================
+  Imagem: /home/jean/logitecno-inventory/iso/logitecno-usb.img (49M usados)
+
+  Testar BIOS:  sudo ./build/test-qemu.sh bios
+  Testar UEFI:  sudo ./build/test-qemu.sh uefi
+  Testar GTK:   sudo ./build/test-qemu.sh gtk
+  Gravar:       sudo ./build/flash-usb.sh /dev/sdX
+
+============================================================
