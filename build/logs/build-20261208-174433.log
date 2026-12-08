@@ -1,0 +1,28 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261208-174433.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-151-generic
+
+[1;36m[1b][0m Video no kernel do host
+  CONFIG_SYSFB_SIMPLEFB=y
+  CONFIG_DRM_FBDEV_EMULATION=y
+  CONFIG_DRM_SIMPLEDRM=y
+  CONFIG_FRAMEBUFFER_CONSOLE=y
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+# logitecno/collect
+./console.go:152:6: memoriaTexto redeclared in this block
+	./battery.go:121:6: other declaration of memoriaTexto
+./console.go:165:6: linhaBateria redeclared in this block
+	./battery.go:134:6: other declaration of linhaBateria
+./console.go:179:6: linhaDisco redeclared in this block
+	./battery.go:148:6: other declaration of linhaDisco
+./console.go:198:6: rotuloGB redeclared in this block
+	./battery.go:167:6: other declaration of rotuloGB
+./console.go:205:6: textoBIOSValor redeclared in this block
+	./battery.go:174:6: other declaration of textoBIOSValor
+
+[1;31mERRO:[0m falha ao compilar o agente
+Log: /home/jean/logitecno-inventory/build/logs/build-20261208-174433.log
