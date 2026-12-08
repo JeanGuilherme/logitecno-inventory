@@ -12,6 +12,8 @@ const schemaVersion = "1.0.0"
 
 const tempoEsperaID = 180 * time.Second
 
+const tempoEsperaRede = 300 * time.Second
+
 type resultado struct {
 	proximo   string
 	errProx   error
@@ -55,10 +57,24 @@ func main() {
 	inv.Network = estadoRedeStatus()
 	inv.Battery = coletarBateria()
 
+	// Resumo parcial so com o hardware, para o painel de entrada ler o
+	// mesmo formatador do resumo final. Sem IDs ainda.
+	
 	limparTela()
 	printCabecalho(cfg)
-	printHardware(inv)
+	printHardware(montarResumo(&inv, "", false))
 
+	// Rede antes dos IDs: resolver cabo com a maquina ligada evita
+	// descobrir no fim que o registro ficou sem envio.
+	redeCancelada := false
+	if redeNecessaria(cfg) {
+		var st NetStatus
+		var tentativas int
+		st, redeCancelada, tentativas = garantirRede(cfg)
+		inv.Network = st
+		inv.Network.RedeRetries = tentativas
+	}
+	
 
 	// Perguntas de campo. A memoria vem primeiro porque muda a
 	// interpretacao dos dados ja coletados; a BIOS e registro.
@@ -121,8 +137,12 @@ func main() {
 	// Reserva o numero ANTES de gravar: perder um numero e inofensivo,
 	// duplicar um ID quebra a rastreabilidade do lote.
 	proximo, errProx := reservarProximoID(cfg, inv.IDMSCM)
-
 	duplicado := idJaUsado(inv.IDMSCM)
+
+	// Resumo calculado ANTES de gravar: o JSONL e o POST saem do mesmo
+	// objeto, entao a tela nao pode mostrar algo que o arquivo nao tem.
+	inv.Resumo = montarResumo(&inv, proximo, duplicado)
+
 	gravaErr := queueAppend(inv)
 
 	// Webhook: best-effort e depois da gravacao local. O pendrive e a
@@ -131,6 +151,8 @@ func main() {
 	enviado := false
 
 	switch {
+	case redeCancelada:
+		rede.Reason = motivoRede(rede) + " — seguindo sem webhook"
 	case cfg.ForceOffline:
 		rede.Reason = "OFFLINE=1 no config.env"
 	case cfg.WebhookURL == "":
@@ -325,4 +347,103 @@ func operadorValido(s string) bool {
 		}
 	}
 	return true
+}
+
+// redeNecessaria: so insiste em rede quando o config pede envio.
+func redeNecessaria(cfg Config) bool {
+	return !cfg.ForceOffline && cfg.WebhookURL != ""
+}
+
+// garantirRede insiste ate o webhook ter caminho, ou ate o operador
+// mandar seguir. Retorna o estado final, se o operador desistiu e
+// quantas renegociacoes de DHCP aconteceram.
+func garantirRede(cfg Config) (NetStatus, bool, int) {
+	st := verificarConexao(cfg)
+	if conexaoOK(st) {
+		return st, false, 0
+	}
+
+	// Sem placa, DHCP nenhum resolve. Nao faz sentido perguntar.
+	if primeiraInterface() == "" {
+		if !cfg.SemPrompt {
+			fmt.Printf("\n  %s!!  NENHUMA INTERFACE DE REDE%s\n", cYellow, cReset)
+			fmt.Printf("  %sSem driver ou sem placa instalada.%s\n", cGray, cReset)
+			fmt.Printf("  %sSeguindo — o registro fica no pendrive.%s\n", cGray, cReset)
+		}
+		return st, true, 0
+	}
+
+	limite := cfg.RedeTentativas
+	if limite <= 0 {
+		limite = 2
+	}
+
+	tentativas := 0
+
+	for {
+		if cfg.SemPrompt {
+			if tentativas >= limite {
+				return st, false, tentativas
+			}
+			tentativas++
+			fmt.Printf("  %sRede ausente (%d/%d): %s%s\n",
+				cYellow, tentativas, limite, motivoRede(st), cReset)
+		} else {
+			mostrarFalhaRede(st, tentativas+1)
+			fmt.Printf("  %sTentar rede novamente?%s\n", cWhite, cReset)
+			fmt.Printf("  %s[Enter] sim     [n] seguir sem webhook%s\n", cGray, cReset)
+			fmt.Printf("  %s>%s ", cCyan, cReset)
+			os.Stdout.Sync()
+
+			resp, ok := lerLinha(tempoEsperaRede)
+			if !ok {
+				fmt.Println()
+				printWarn("sem resposta — seguindo sem webhook")
+				return st, true, tentativas
+			}
+			if strings.EqualFold(strings.TrimSpace(resp), "n") {
+				printWarn("seguindo sem webhook — o registro fica no pendrive")
+				return st, true, tentativas
+			}
+			tentativas++
+		}
+
+		renovarRede()
+		st = verificarConexao(cfg)
+
+		if conexaoOK(st) {
+			sincronizarRelogio()
+			printOk("rede ok: " + st.IP + " em " + st.Interface)
+			return st, false, tentativas
+		}
+
+		if cfg.SemPrompt {
+			time.Sleep(2 * time.Second)
+		}
+	}
+}
+
+func mostrarFalhaRede(st NetStatus, tentativa int) {
+	traco := strings.Repeat("-", largura)
+
+	fmt.Printf("\n%s%s%s\n", cYellow, traco, cReset)
+	fmt.Printf("  %s!!  SEM CONEXAO PARA O WEBHOOK%s\n", cYellow, cReset)
+	fmt.Printf("%s%s%s\n", cYellow, traco, cReset)
+
+	fmt.Printf("  %sMotivo:%s    %s\n", cWhite, cReset, motivoRede(st))
+	fmt.Printf("  %sInterface:%s %s (cabo: %s)\n", cWhite, cReset,
+		valorOuTraco(st.Interface), textoCabo(st.Interface))
+
+	if st.IP != "" {
+		fmt.Printf("  %sIP:%s        %s  gw %s  dns %s\n", cWhite, cReset,
+			st.IP, valorOuTraco(st.Gateway), valorOuTraco(st.DNS))
+	}
+	if st.Dest != "" {
+		fmt.Printf("  %sDestino:%s   %s\n", cWhite, cReset, st.Dest)
+	}
+	if tentativa > 1 {
+		fmt.Printf("  %sTentativa:%s  %d\n", cWhite, cReset, tentativa)
+	}
+
+	fmt.Printf("%s%s%s\n", cYellow, traco, cReset)
 }

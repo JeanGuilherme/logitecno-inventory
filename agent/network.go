@@ -29,6 +29,7 @@ type NetStatus struct {
 	DurationMs int64  `json:"duration_ms,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	Response   string `json:"response,omitempty"`
+	RedeRetries int `json:"rede_retries,omitempty"`
 }
 
 func hostDeURL(u string) string {
@@ -404,4 +405,163 @@ func simplificarErro(err error) string {
 		return "certificado TLS invalido (relogio errado ou CA ausente)"
 	}
 	return err.Error()
+}
+
+// ---- rede: diagnostico e renegociacao ----
+
+// scriptDHCP e identico ao que o /init escreve. Precisa ser, porque o
+// udhcpc chama este script para aplicar IP, rota e DNS.
+const scriptDHCP = `#!/bin/busybox sh
+case "$1" in
+  deconfig)
+    ifconfig "$interface" 0.0.0.0 2>/dev/null
+    ;;
+  bound|renew)
+    ifconfig "$interface" "$ip" netmask "$subnet" 2>/dev/null
+    if [ -n "$router" ]; then
+      route del default 2>/dev/null
+      for r in $router; do
+        route add default gw "$r" 2>/dev/null && break
+      done
+    fi
+    : > /etc/resolv.conf
+    for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
+    ;;
+esac
+`
+
+// bb roda um applet do busybox. O agente e estatico e nao tem shell,
+// mas o busybox esta no initramfs junto com ele.
+func bb(args ...string) {
+	exe := "/bin/busybox"
+	if _, err := os.Stat(exe); err != nil {
+		p, err := exec.LookPath("busybox")
+		if err != nil {
+			return
+		}
+		exe = p
+	}
+	exec.Command(exe, args...).Run()
+}
+
+// primeiraInterface acha uma placa fisica, com ou sem IP.
+// estadoRede so devolve interface quando ha IP — aqui precisamos dela
+// justamente quando NAO ha IP.
+func primeiraInterface() string {
+	dirs, _ := filepath.Glob("/sys/class/net/*")
+	for _, d := range dirs {
+		n := filepath.Base(d)
+		if n == "lo" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(d, "device")); err != nil {
+			continue
+		}
+		return n
+	}
+	return ""
+}
+
+// textoCabo le o carrier. E o diagnostico mais util do campo: metade dos
+// casos de "sem rede" e cabo fora, e isso o operador resolve com a mao.
+func textoCabo(iface string) string {
+	if iface == "" {
+		return "sem interface"
+	}
+	if b, err := os.ReadFile("/sys/class/net/" + iface + "/carrier"); err == nil {
+		if strings.TrimSpace(string(b)) == "1" {
+			return "conectado"
+		}
+		return "desconectado"
+	}
+	if b, err := os.ReadFile("/sys/class/net/" + iface + "/operstate"); err == nil {
+		if strings.TrimSpace(string(b)) == "up" {
+			return "conectado"
+		}
+		return "desconectado"
+	}
+	return "desconhecido"
+}
+
+// renovarRede reergue a interface e pede DHCP de novo.
+func renovarRede() {
+	iface := primeiraInterface()
+	if iface == "" {
+		return
+	}
+
+	// Se o /init nao chegou a criar o script (nao achou interface no boot),
+	// cria agora. Sem ele o udhcpc obtem lease e nao aplica nada.
+	if _, err := os.Stat("/tmp/dhcp.sh"); err != nil {
+		if err := os.WriteFile("/tmp/dhcp.sh", []byte(scriptDHCP), 0755); err != nil {
+			return
+		}
+	}
+
+	bb("ifconfig", iface, "up")
+	bb("udhcpc", "-i", iface, "-s", "/tmp/dhcp.sh", "-n", "-q", "-t", "6", "-T", "3")
+}
+
+// sincronizarRelogio existe porque HTTPS quebra com relogio errado.
+// Maquina com bateria CMOS morta acorda em 2010 e o Go recusa o
+// certificado com "not yet valid" — e o erro nao diz que o problema e a hora.
+func sincronizarRelogio() {
+	bb("hwclock", "-s")
+	if b, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil && len(b) > 0 {
+		// segue
+	}
+	bb("ntpd", "-q", "-n", "-p", "pool.ntp.org")
+}
+
+// verificarConexao testa o que o webhook realmente precisa: IP, DNS e
+// alcance TCP ao destino. IP sozinho nao garante que o POST vai sair.
+func verificarConexao(cfg Config) NetStatus {
+	st := estadoRedeStatus()
+	st.Dest = hostDeURL(cfg.WebhookURL)
+
+	if st.Interface == "" {
+		st.Interface = primeiraInterface()
+	}
+
+	if st.IP == "" {
+		switch {
+		case st.Interface == "":
+			st.Reason = "nenhuma interface de rede no sistema"
+		case textoCabo(st.Interface) == "desconectado":
+			st.Reason = "cabo de rede desconectado em " + st.Interface
+		default:
+			st.Reason = "sem IP em " + st.Interface + " (DHCP nao entregou)"
+		}
+		return st
+	}
+
+	if st.Dest == "" {
+		st.Reason = "WEBHOOK_URL invalida"
+		return st
+	}
+	if !ehIP(st.Dest) && st.DNS == "" {
+		st.Reason = "sem DNS em /etc/resolv.conf — " + st.Dest + " nao resolve"
+		return st
+	}
+	if !pingTCP(st.Dest, 3*time.Second) {
+		st.Reason = st.Dest + " nao respondeu em TCP 80/443"
+		return st
+	}
+
+	st.PingOK = true
+	return st
+}
+
+func conexaoOK(st NetStatus) bool {
+	return st.IP != "" && st.PingOK
+}
+
+func motivoRede(st NetStatus) string {
+	if st.Reason != "" {
+		return st.Reason
+	}
+	if st.IP == "" {
+		return "interface sem endereco IP"
+	}
+	return "rede indisponivel"
 }

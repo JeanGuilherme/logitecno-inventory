@@ -118,52 +118,67 @@ func lerBateria(dir string) Battery {
 	return b
 }
 
-// textoBateria resume em uma linha. "nao tem" e "nao informado" sao
-// respostas diferentes e nao podem virar a mesma coisa na tela.
-func textoBateria(inv Inventory) string {
-	b := inv.Battery
-	if !b.Present {
-		return "nao tem"
-	}
-	if b.HealthPercent > 0 {
-		s := fmt.Sprintf("sim — saude %d%%", b.HealthPercent)
-		if b.Cycles > 0 {
-			s += fmt.Sprintf(" (%d ciclos)", b.Cycles)
+func memoriaTexto(r Resumo) string {
+	if r.MemoriaProvisoria {
+		if r.MemoriaMedidaGB > 0 {
+			return fmt.Sprintf("TESTE — %d GB nao conta", r.MemoriaMedidaGB)
 		}
-		return s
+		return "TESTE — nao conta"
 	}
-	return "sim — saude nao informada"
+	if r.MemoriaGB <= 0 {
+		return "nao detectada"
+	}
+	return fmt.Sprintf("%d GB", r.MemoriaGB)
 }
 
-// textoDisco mostra presenca e capacidade. Usa decimal (= o que esta na
-// etiqueta do fabricante), nao binario, para nao brigar com a planilha.
-func textoDisco(inv Inventory) string {
-	if len(inv.Disks) == 0 {
+func linhaBateria(present bool, saude, ciclos int) string {
+	if !present {
+		return "nao tem"
+	}
+	if saude <= 0 {
+		return "sim — saude nao informada"
+	}
+	s := fmt.Sprintf("sim — saude %d%%", saude)
+	if ciclos > 0 {
+		s += fmt.Sprintf(" (%d ciclos)", ciclos)
+	}
+	return s
+}
+
+func linhaDisco(temHD bool, discos, hdGB int, tipo string, totalGB int) string {
+	if !temHD {
 		return "SEM HD"
 	}
-	if len(inv.Disks) == 1 {
-		d := inv.Disks[0]
-		tipo := strings.ToUpper(d.Type)
+	if discos == 1 {
 		if tipo == "" {
 			tipo = "DISCO"
 		}
-		return tipo + " " + formatarGB(d.SizeBytes)
+		if hdGB <= 0 {
+			return tipo + " sem tamanho"
+		}
+		return tipo + " " + rotuloGB(hdGB)
 	}
-	total := uint64(0)
-	for _, d := range inv.Disks {
-		total += d.SizeBytes
+	if totalGB <= 0 {
+		return fmt.Sprintf("%d discos", discos)
 	}
-	return fmt.Sprintf("%d discos, %s", len(inv.Disks), formatarGB(total))
+	return fmt.Sprintf("%d discos, %s", discos, rotuloGB(totalGB))
 }
 
-// formatarGB segue a convencao comercial: 1 GB = 1e9 bytes.
-// Disco de 500 GB aparece como 500 GB, e nao 465 GB.
-func formatarGB(b uint64) string {
-	if b == 0 {
-		return "sem tamanho"
+func rotuloGB(gb int) string {
+	if gb >= 1000 {
+		return fmt.Sprintf("%.1f TB", float64(gb)/1000)
 	}
-	if b >= 1_000_000_000_000 {
-		return fmt.Sprintf("%.1f TB", float64(b)/1e12)
+	return fmt.Sprintf("%d GB", gb)
+}
+
+func textoBIOSValor(v string) string {
+	switch v {
+	case "sim":
+		return "SIM"
+	case "nao":
+		return "nao"
+	case "nao_sei":
+		return "NAO VERIFICADO"
 	}
-	return fmt.Sprintf("%.0f GB", float64(b)/1e9)
+	return "-"
 }

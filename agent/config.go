@@ -27,6 +27,7 @@ type Config struct {
 	TempoConfirmar     int
 	Debug              bool
 	Path               string
+	RedeTentativas 	   int
 }
 
 func envOr(key, def string) string {
@@ -52,6 +53,7 @@ func loadConfig() Config {
 		Debug:          os.Getenv("LOGITECNO_DEBUG") == "1",
 		TempoConfirmar: 0,
 		Path:           envOr("LOGITECNO_CONFIG", "/mnt/config.env"),
+		RedeTentativas: 2,
 	}
 
 	f, err := os.Open(cfg.Path)
@@ -129,6 +131,10 @@ func loadConfig() Config {
 		case "WEBHOOK_OK_MATCH":
 			cfg.WebhookOKMatch = valor
 		}
+		case "REDE_TENTATIVAS":
+			if n, err := strconv.Atoi(valor); err == nil && n >= 0 {
+				cfg.RedeTentativas = n
+			}
 	}
 	return cfg
 }
