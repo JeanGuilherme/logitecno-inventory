@@ -130,11 +130,11 @@ func loadConfig() Config {
 			}
 		case "WEBHOOK_OK_MATCH":
 			cfg.WebhookOKMatch = valor
-		}
 		case "REDE_TENTATIVAS":
 			if n, err := strconv.Atoi(valor); err == nil && n >= 0 {
 				cfg.RedeTentativas = n
 			}
+		}
 	}
 	return cfg
 }
