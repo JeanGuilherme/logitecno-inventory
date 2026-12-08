@@ -1,0 +1,25 @@
+Log: /home/jean/logitecno-inventory/build/logs/build-20261208-172503.log
+
+[1;36m[1/8][0m Verificando pre-requisitos
+  [1;32mOK[0m busybox: /usr/bin/busybox
+  [1;32mOK[0m kernel: /boot/vmlinuz-6.8.0-151-generic
+
+[1;36m[1b][0m Video no kernel do host
+  CONFIG_SYSFB_SIMPLEFB=y
+  CONFIG_DRM_FBDEV_EMULATION=y
+  CONFIG_DRM_SIMPLEDRM=y
+  CONFIG_FRAMEBUFFER_CONSOLE=y
+
+[1;36m[2/8][0m Compilando agente estatico
+  [1;32mOK[0m go: /usr/local/go/bin/go
+# logitecno/collect
+./console.go:64:19: undefined: textoBateria
+./console.go:65:14: undefined: textoDisco
+./console.go:125:19: undefined: textoBateria
+./console.go:126:14: undefined: textoDisco
+./main.go:65:16: cannot use montarResumo(&inv, "", false) (value of type Resumo) as Inventory value in argument to printHardware
+./network.go:438:13: undefined: exec
+./network.go:444:2: undefined: exec
+
+[1;31mERRO:[0m falha ao compilar o agente
+Log: /home/jean/logitecno-inventory/build/logs/build-20261208-172503.log
