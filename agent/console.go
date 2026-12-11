@@ -61,7 +61,7 @@ func printHardware(r Resumo) {
 	campo("FABRICANTE", r.Fabricante)
 	campo("MODELO", r.Modelo)
 	campo("SERIAL", r.Serial)
-	campo("PROCES.", truncar(inv.CPU, 44))
+	campo("PROCES.", truncar(r.CPU, 44))
 	campo("MEMORIA", memoriaTexto(r))
 	campo("BATERIA", linhaBateria(r.TemBateria, r.SaudeBateria, r.CiclosBateria))
 	campo("HD", linhaDisco(r.TemHD, r.Discos, r.HDGB, r.HDTipo, r.DiscoGBTotal))
