@@ -65,6 +65,7 @@ func main() {
 		inv.Errors = append(inv.Errors, "operador nao informado no config.env")
 	}
 
+	ajustarTela()
 	limparTela()
 	printCabecalho(cfg)
 	printHardware(montarResumo(&inv, "", false))

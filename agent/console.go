@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -16,8 +17,6 @@ const (
 	cWhite  = "\033[1;37m"
 	cCyan   = "\033[0;36m"
 )
-
-const largura = 60
 
 func limparTela() {
 	fmt.Print("\033[?25h\033[2J\033[H")
@@ -40,10 +39,30 @@ func printCabecalho(cfg Config) {
 	} else {
 		fmt.Printf("  %sOperador:%s %sNAO DEFINIDO no config.env%s\n", cGray, cReset, cYellow, cReset)
 	}
+
+	cols := colunasConsole()
+	px := larguraGlifo(cols)
+	if cols > 0 && px > 0 {
+		fmt.Printf("  %sTela:%s %dx%d colunas, glifo %dpx\n",
+			cGray, cReset, cols, colunasConsoleLinhas(cols), px)
+	}
+	if a := avisoTela(); a != "" {
+		fmt.Printf("  %s!!%s %s\n", cYellow, cReset, a)
+	}
 }
 
-// printHardware recebe Resumo, nao Inventory: a tela e o JSON usam o
-// mesmo formatador, entao nao ha como divergir.
+func colunasConsoleLinhas(cols int) int {
+	w, h, _, _, err := infoFB()
+	if err != nil || w <= 0 || h <= 0 || cols <= 0 {
+		return 0
+	}
+	glifo := w / cols
+	if glifo <= 0 {
+		return 0
+	}
+	return h / glifo
+}
+
 func printHardware(r Resumo) {
 	linha := strings.Repeat("=", largura)
 
@@ -61,7 +80,7 @@ func printHardware(r Resumo) {
 	campo("FABRICANTE", r.Fabricante)
 	campo("MODELO", r.Modelo)
 	campo("SERIAL", r.Serial)
-	campo("PROCES.", truncar(r.CPU, 44))
+	campo("PROCES.", truncarCampo(r.CPU))
 	campo("MEMORIA", memoriaTexto(r))
 	campo("BATERIA", linhaBateria(r.TemBateria, r.SaudeBateria, r.CiclosBateria))
 	campo("HD", linhaDisco(r.TemHD, r.Discos, r.HDGB, r.HDTipo, r.DiscoGBTotal))
@@ -92,10 +111,9 @@ func printResumo(inv Inventory, cfg Config, res resultado) {
 	campo("ID MSCM", r.IDMSCM)
 	campo("OPERADOR", r.Operador)
 	campo("FORNECEDOR", r.Fornecedor)
-	campo("FABRICANTE", r.Fabricante)
 	campo("MODELO", r.Modelo)
 	campo("SERIAL", r.Serial)
-	campo("PROCES.", truncar(inv.CPU, 44))
+	campo("PROCES.", truncarCampo(r.CPU))
 	campo("MEMORIA", memoriaTexto(r))
 	campo("BATERIA", linhaBateria(r.TemBateria, r.SaudeBateria, r.CiclosBateria))
 	campo("HD", linhaDisco(r.TemHD, r.Discos, r.HDGB, r.HDTipo, r.DiscoGBTotal))
@@ -152,6 +170,71 @@ func printResumo(inv Inventory, cfg Config, res resultado) {
 	fmt.Printf("%s%s%s\n", cGreen, linha, cReset)
 }
 
+func memoriaTexto(r Resumo) string {
+	if r.MemoriaProvisoria {
+		if r.MemoriaMedidaGB > 0 {
+			return fmt.Sprintf("TESTE — %d GB nao conta", r.MemoriaMedidaGB)
+		}
+		return "TESTE — nao conta"
+	}
+	if r.MemoriaGB <= 0 {
+		return "nao detectada"
+	}
+	return fmt.Sprintf("%d GB", r.MemoriaGB)
+}
+
+func linhaBateria(present bool, saude, ciclos int) string {
+	if !present {
+		return "nao tem"
+	}
+	if saude <= 0 {
+		return "sim — saude nao informada"
+	}
+	s := fmt.Sprintf("sim — saude %d%%", saude)
+	if ciclos > 0 {
+		s += fmt.Sprintf(" (%d ciclos)", ciclos)
+	}
+	return s
+}
+
+func linhaDisco(temHD bool, discos, hdGB int, tipo string, totalGB int) string {
+	if !temHD {
+		return "SEM HD"
+	}
+	if discos == 1 {
+		if tipo == "" {
+			tipo = "DISCO"
+		}
+		if hdGB <= 0 {
+			return tipo + " sem tamanho"
+		}
+		return tipo + " " + rotuloGB(hdGB)
+	}
+	if totalGB <= 0 {
+		return fmt.Sprintf("%d discos", discos)
+	}
+	return fmt.Sprintf("%d discos, %s", discos, rotuloGB(totalGB))
+}
+
+func rotuloGB(gb int) string {
+	if gb >= 1000 {
+		return fmt.Sprintf("%.1f TB", float64(gb)/1000)
+	}
+	return fmt.Sprintf("%d GB", gb)
+}
+
+func textoBIOSValor(v string) string {
+	switch v {
+	case "sim":
+		return "SIM"
+	case "nao":
+		return "nao"
+	case "nao_sei":
+		return "NAO VERIFICADO"
+	}
+	return "-"
+}
+
 func printOk(msg string)   { fmt.Printf("  %sOK%s  %s\n", cGreen, cReset, msg) }
 func printInfo(msg string) { fmt.Printf("  %s--%s  %s\n", cGray, cReset, msg) }
 func printWarn(msg string) { fmt.Printf("  %s!!%s  %s\n", cYellow, cReset, msg) }
@@ -194,3 +277,5 @@ func inventoryJSON(inv Inventory) string {
 	}
 	return string(out)
 }
+
+var _ = strconv.Itoa
