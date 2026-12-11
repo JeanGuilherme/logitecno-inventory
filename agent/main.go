@@ -27,20 +27,28 @@ type resultado struct {
 }
 
 func main() {
-	if len(os.Args) >= 3 {
+	if len(os.Args) >= 2 {
 		switch os.Args[1] {
 		case "--splash":
-			if err := rodarSplash(os.Args[2]); err != nil {
+			if err := rodarSplash(); err != nil {
 				fmt.Fprintf(os.Stderr, "splash: %v\n", err)
 			}
 			return
 		case "--webhook-test":
-			rodarTesteWebhook(os.Args[2])
+			if len(os.Args) >= 3 {
+				rodarTesteWebhook(os.Args[2])
+			}
 			return
+		case "--splash-check":
+			caminho := "/logo.png"
+			if len(os.Args) >= 3 {
+				caminho = os.Args[2]
+			}
+			os.Exit(checarLogo(caminho))
 		}
 	}
 
-	_ = rodarSplash("/logo.png")
+	_ = rodarSplash()
 
 	cfg := loadConfig()
 

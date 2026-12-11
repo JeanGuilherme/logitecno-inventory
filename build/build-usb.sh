@@ -113,12 +113,23 @@ cp "$SCRIPT_DIR/init" "$IR/init";        chmod 755 "$IR/init"
 mkdir -p "$IR/agent"
 cp "$WORK/collect"    "$IR/agent/collect"; chmod 755 "$IR/agent/collect"
 
-# --- Splash de boot (opcional) ---
-if [ -f "$SCRIPT_DIR/logo.png" ]; then
-  cp "$SCRIPT_DIR/logo.png" "$IR/logo.png"
-  ok "splash: $(du -h "$IR/logo.png" | cut -f1)"
+# --- Splash de boot (opcional, mas validado) ---
+LOGO=""
+for c in "$SCRIPT_DIR/logo.png" "$SCRIPT_DIR/logo.jpg" "$SCRIPT_DIR/logo.jpeg"; do
+  [ -f "$c" ] && LOGO="$c" && break
+done
+
+if [ -z "$LOGO" ]; then
+  warn "sem logo em build/ — a tela mostrara apenas o banner de texto"
 else
-  warn "build/logo.png ausente — a tela fica preta ate o agente iniciar"
+  ok "logo: $LOGO"
+  if "$WORK/collect" --splash-check "$LOGO"; then
+    cp "$LOGO" "$IR/logo.${LOGO##*.}"
+    ok "splash: $(du -h "$IR/logo.${LOGO##*.}" | cut -f1)"
+  else
+    erro "logo invalido — corrija a imagem antes de gravar o pendrive"
+    exit 1
+  fi
 fi
 
 DMIDECODE="$(command -v dmidecode)"
@@ -366,10 +377,36 @@ fi
   echo "set timeout=8"
   echo "set default=0"
   echo "$PREAMBLE"
-  cat <<'EOF'
+cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
+set timeout=8
+set timeout_style=menu
+set default=0
+
 insmod part_msdos
 insmod fat
 insmod search_label
+
+# Video: precisa vir antes do gfxterm. all_video carrega vbe, efi_gop,
+# efi_uga, video_bochs e video_cirrus disponiveis no firmware.
+insmod all_video
+insmod png
+insmod jpeg
+
+insmod gfxterm
+insmod gfxterm_background
+insmod gfxmenu
+
+# A fonte TEM de ser carregada antes de terminal_output gfxterm.
+loadfont /boot/grub/fonts/unicode.pf2
+
+set gfxmode=1024x768,800x600,640x480,auto
+set gfxpayload=keep
+
+terminal_output gfxterm
+background_image /boot/splash.png
+
+set color_normal=white/black
+set color_highlight=black/light-gray
 
 menuentry "LogiTecno Inventory (letra grande)" {
     search --no-floppy --set=root --label LOGITECNO
@@ -383,11 +420,18 @@ menuentry "LogiTecno Inventory (letra normal)" {
     initrd /boot/initrd.img
 }
 
+menuentry "LogiTecno Inventory (sem framebuffer)" {
+    search --no-floppy --set=root --label LOGITECNO
+    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 fbcon=font:VGA8x16 nomodeset
+    initrd /boot/initrd.img
+}
+
 menuentry "LogiTecno Inventory (diagnostico)" {
     search --no-floppy --set=root --label LOGITECNO
     linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7 fbcon=font:VGA8x16
     initrd /boot/initrd.img
 }
+
 EOF
 } > "$MNT/boot/grub/grub.cfg"
 

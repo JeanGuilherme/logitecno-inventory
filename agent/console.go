@@ -20,7 +20,7 @@ const (
 const largura = 60
 
 func limparTela() {
-	fmt.Print("\033[2J\033[H")
+	fmt.Print("\033[?25h\033[2J\033[H")
 }
 
 func printCabecalho(cfg Config) {
@@ -61,6 +61,7 @@ func printHardware(r Resumo) {
 	campo("FABRICANTE", r.Fabricante)
 	campo("MODELO", r.Modelo)
 	campo("SERIAL", r.Serial)
+	campo("PROCES.", truncar(inv.CPU, 44))
 	campo("MEMORIA", memoriaTexto(r))
 	campo("BATERIA", linhaBateria(r.TemBateria, r.SaudeBateria, r.CiclosBateria))
 	campo("HD", linhaDisco(r.TemHD, r.Discos, r.HDGB, r.HDTipo, r.DiscoGBTotal))
@@ -91,8 +92,10 @@ func printResumo(inv Inventory, cfg Config, res resultado) {
 	campo("ID MSCM", r.IDMSCM)
 	campo("OPERADOR", r.Operador)
 	campo("FORNECEDOR", r.Fornecedor)
+	campo("FABRICANTE", r.Fabricante)
 	campo("MODELO", r.Modelo)
 	campo("SERIAL", r.Serial)
+	campo("PROCES.", truncar(inv.CPU, 44))
 	campo("MEMORIA", memoriaTexto(r))
 	campo("BATERIA", linhaBateria(r.TemBateria, r.SaudeBateria, r.CiclosBateria))
 	campo("HD", linhaDisco(r.TemHD, r.Discos, r.HDGB, r.HDTipo, r.DiscoGBTotal))

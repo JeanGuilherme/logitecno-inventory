@@ -11,17 +11,7 @@ ln -sf /bin/busybox /sbin/lsmod    2>/dev/null
 mount -t proc     proc     /proc 2>/dev/null
 mount -t sysfs    sysfs    /sys  2>/dev/null
 mount -t devtmpfs devtmpfs /dev  2>/dev/null || mount -t tmpfs tmpfs /dev
-dmesg -n 1 2>/dev/null
-echo 1 > /proc/sys/kernel/printk 2>/dev/null
-
-# Logo antes de qualquer modprobe. simpledrm e built-in no kernel do
-# host, entao /dev/fb0 normalmente ja existe neste ponto.
-splash() {
-  [ -e /dev/fb0 ] && [ -x /agent/collect ] && [ -f /logo.png ] || return 0
-  /agent/collect --splash /logo.png 2>/dev/null
-  return 0
-}
-splash
+mkdir -p /tmp /etc
 
 dmesg -n 1 2>/dev/null
 echo 1 > /proc/sys/kernel/printk 2>/dev/null
@@ -51,17 +41,52 @@ while [ "$i" -lt 12 ]; do
   i=$((i + 1))
 done
 
-splash
-
 LOG "fb0: $([ -e /dev/fb0 ] && echo "OK ($(cat /sys/class/graphics/fb0/name 2>/dev/null))" || echo "AUSENTE apos ${i}s")"
 
-# --- CONSOLE ---
+# ============================================================
+# CONSOLE — a partir daqui a tela NUNCA fica vazia.
+# Banner textual primeiro; imagem depois. Se a imagem falhar,
+# o texto ja esta na tela e o motivo e impresso.
+# ============================================================
+TEM_CONSOLE=0
+
 if [ -c /dev/tty0 ] && [ -e /dev/fb0 ]; then
   dmesg -n 1 2>/dev/null
   echo 1 > /proc/sys/kernel/printk 2>/dev/null
   exec </dev/tty0 >/dev/tty0 2>&1
-else
-  [ -c /dev/ttyS0 ] && exec </dev/ttyS0 >/dev/ttyS0 2>&1
+  TEM_CONSOLE=1
+elif [ -c /dev/ttyS0 ]; then
+  exec </dev/ttyS0 >/dev/ttyS0 2>&1
+  LOG "sem tty0/fb0: console na serial"
+fi
+
+if [ "$TEM_CONSOLE" = 1 ]; then
+  printf '\033[2J\033[H'
+  printf '\033[?25l'
+  printf '\n'
+  printf '  ============================================================\n'
+  printf '    LogiTecno Inventory\n'
+  printf '  ============================================================\n'
+  printf '\n'
+  printf '    Iniciando. Aguarde alguns segundos.\n'
+  printf '\n'
+  printf '    Se esta mensagem permanecer na tela, o sistema esta\n'
+  printf '    carregando ou parou antes de coletar.\n'
+  printf '\n'
+  printf '  ============================================================\n'
+  printf '\n'
+
+  if [ -x /agent/collect ]; then
+    /agent/collect --splash 2>/dev/null
+  fi
+
+  if [ -f /tmp/splash.err ]; then
+    printf '\033[?25h'
+    printf '    [i] Imagem de abertura nao exibida.\n'
+    printf '        Motivo: %s\n' "$(head -c 160 /tmp/splash.err | tr '\n' ' ')"
+    printf '        Seguindo em modo texto. A coleta nao e afetada.\n'
+    printf '\n'
+  fi
 fi
 
 # --- TECLADO ---
@@ -80,8 +105,7 @@ done
 modprobe -q dmi-sysfs 2>/dev/null
 
 # ============================================================
-# REDE — busybox nao tem NetworkManager. Carregar o driver cria
-# eth0 DOWN e sem IP: sem DHCP explicito, nada de rede existe.
+# REDE
 # ============================================================
 for m in mii libphy mdio_devres \
          e1000 e1000e igb ixgbe r8169 tg3 alx \
@@ -105,7 +129,6 @@ while [ "$i" -lt 15 ]; do
 done
 
 if [ -n "$NETIF" ]; then
-  mkdir -p /etc
   ifconfig "$NETIF" up 2>/dev/null
 
   cat > /tmp/dhcp.sh <<'EOS'
@@ -204,6 +227,11 @@ cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
 {
   cat "$LOGF"
   echo ""
+  echo "--- splash ---"
+  cat /tmp/splash.ok 2>/dev/null || cat /tmp/splash.err 2>/dev/null || echo "splash: nao executado"
+  echo "fb virtual_size: $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)"
+  echo "fb bpp:          $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)"
+  echo "fb modes:        $(cat /sys/class/graphics/fb0/modes 2>/dev/null | head -3 | tr '\n' ' ')"
   echo "--- rede ---"
   ifconfig -a 2>/dev/null
   echo "--- rotas ---"
@@ -216,14 +244,9 @@ cp "$LOGF" "$MNT/coletas/boot-init.log" 2>/dev/null
   dmesg 2>/dev/null | grep -iE 'simpledrm|efifb|drm|fb0' | tail -20
   echo "--- modulos ---"
   lsmod
-  echo "--- console ---"
-  echo "fb virtual_size: $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)"
-  echo "fb bpp:          $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)"
-  echo "vtcon:           $(cat /sys/class/vtconsole/vtcon*/name 2>/dev/null | tr '\n' ' ')"
 } > "$MNT/coletas/boot.log" 2>/dev/null
 
 # --- AGENTE ---
-#printf '\033[2J\033[H' 2>/dev/null
 ( "$MNT/agent/collect" 2>&1; echo "EXIT:$?" ) | tee "$MNT/coletas/ultima-sessao.log"
 
 sync
