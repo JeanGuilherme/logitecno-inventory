@@ -386,8 +386,6 @@ insmod part_msdos
 insmod fat
 insmod search_label
 
-set gfxpayload=keep
-
 menuentry "LogiTecno Inventory (letra grande)" {
     search --no-floppy --set=root --label LOGITECNO
     linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 fbcon=font:TER16x32
@@ -404,12 +402,35 @@ menuentry "LogiTecno Inventory (diagnostico)" {
     search --no-floppy --set=root --label LOGITECNO
     linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7 consoleblank=0 fbcon=font:VGA8x16
     initrd /boot/initrd.img
+}
 
 menuentry "LogiTecno Inventory (sem framebuffer)" {
     search --no-floppy --set=root --label LOGITECNO
     linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 fbcon=font:VGA8x16 nomodeset
     initrd /boot/initrd.img
 }
+
+# --- video e imagem por ULTIMO ---
+# Se qualquer coisa aqui falhar, os menuentry acima ja existem e o
+# menu ainda abre em modo texto. Nenhuma linha abaixo pode impedir
+# o boot; todas sao testadas por status, nunca por comparacao
+# aritmetica em variavel que pode estar vazia.
+insmod all_video
+insmod png
+insmod jpeg
+insmod gfxterm
+insmod gfxterm_background
+
+if loadfont /boot/grub/fonts/unicode.pf2; then
+    set gfxmode=1280x800,1280x720,1024x768,auto
+    set gfxpayload=keep
+    if terminal_output gfxterm; then
+        set color_normal=white/black
+        set color_highlight=black/light-gray
+        background_image /boot/splash.png
+    fi
+fi
+
 EOF
 } > "$MNT/boot/grub/grub.cfg"
 
