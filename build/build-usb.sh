@@ -385,41 +385,8 @@ set default=0
 insmod part_msdos
 insmod fat
 insmod search_label
-insmod all_video
-insmod png
-insmod jpeg
-insmod gfxterm
-insmod gfxterm_background
-insmod gfxmenu
 
-loadfont /boot/grub/fonts/unicode.pf2
-
-# Teto de resolucao: e o que mantem o glifo grande.
-# Ordem do mais legivel para o menos legivel.
-set gfxmode=1280x800,1280x720,1024x768,auto
 set gfxpayload=keep
-
-terminal_output gfxterm
-background_image /boot/splash.png
-
-set color_normal=white/black
-set color_highlight=black/light-gray
-
-# --- fonte automatica ---
-# O gfxterm define gfxwidth com a largura real que o firmware entregou.
-# Abaixo de 800px, a fonte grande nao cabe; acima, a de 16px e a correta.
-if [ -z "$gfxwidth" ]; then set gfxwidth=1024; fi
-if [ "$gfxwidth" -le 800 ]; then
-  set autofont=fbcon=font:VGA8x16
-else
-  set autofont=fbcon=font:TER16x32
-endif
-
-menuentry "LogiTecno Inventory (automatico)" {
-    search --no-floppy --set=root --label LOGITECNO
-    linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 quiet loglevel=3 consoleblank=0 $autofont
-    initrd /boot/initrd.img
-}
 
 menuentry "LogiTecno Inventory (letra grande)" {
     search --no-floppy --set=root --label LOGITECNO
@@ -437,7 +404,6 @@ menuentry "LogiTecno Inventory (diagnostico)" {
     search --no-floppy --set=root --label LOGITECNO
     linux /boot/vmlinuz rdinit=/init console=tty0 console=ttyS0 loglevel=7 consoleblank=0 fbcon=font:VGA8x16
     initrd /boot/initrd.img
-}
 
 menuentry "LogiTecno Inventory (sem framebuffer)" {
     search --no-floppy --set=root --label LOGITECNO
